@@ -21,6 +21,7 @@ from typing import AsyncGenerator, Optional
 from fastapi import FastAPI, HTTPException, Request, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from openai import OpenAI, APIError, APIConnectionError, APITimeoutError, AuthenticationError
 
 from models import (
@@ -905,3 +906,7 @@ if __name__ == "__main__":
     import uvicorn
     port = int(os.getenv("PORT", "8080"))
     uvicorn.run("main:app", host="0.0.0.0", port=port, reload=True)
+else:
+    # Docker 模式下挂载前端静态文件
+    if os.path.exists("static"):
+        app.mount("/", StaticFiles(directory="static", html=True), name="static")
