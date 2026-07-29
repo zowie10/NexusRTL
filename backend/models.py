@@ -333,7 +333,7 @@ SYSTEM_PROMPT_NL2IR = """你是一位资深的数字电路设计专家。用户�
 1. **严禁中文/大白话逻辑表达式**：在 `logic_expression` 或 `trigger_condition` 中，**绝对禁止**出现诸如“当...时”、“置1”、“清零”等任何人类自然语言描述。必须统一转换为标准的三目运算符、类 Verilog 赋值语句或纯逻辑运算符。
    - *错误示例*："当状态为DONE时，data_valid置1，否则置0"
    - *正确示例*："data_valid = (current_state == DONE) ? 1'b1 : 1'b0"
-2. **状态机名称必须严格全等**：在整个 JSON 中，同一状态的字符串名称必须完全一致。例如，如果在 `fsm_transitions` 中定义了状态为 `"IDLE"`，则在 `constraints.initial_values` 中对应的状态也必须是精确的 `"IDLE"`，严禁写成 `"IDLE状态"` 或 `"idle"`。
+2. **状态机名称必须严格全等**：在整个 JSON 中，同一状态                                                                                                                                                                                            的字符串名称必须完全一致。例如，如果在 `fsm_transitions` 中定义了状态为 `"IDLE"`，则在 `constraints.initial_values` 中对应的状态也必须是精确的 `"IDLE"`，严禁写成 `"IDLE状态"` 或 `"idle"`。
 3. **信号引用的一致性**：在控制与数据流逻辑中引用的每一个变量名（如 `shift_reg`, `bit_cnt`），必须与 `interface_def` 中的端口名或内部声明的信号名完全同名，禁止无中生有。
 
 ## 关键参数缺失处理原则
