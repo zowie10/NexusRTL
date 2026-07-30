@@ -110,6 +110,8 @@
 
 打开平台后填写：
 
+<p align="center"><img src="API配置.png" width="450"></p>
+
 | 字段 | 说明 | 示例 |
 |---|---|---|
 | API 地址 | LLM 服务商地址 | `https://api.deepseek.com/v1` |
