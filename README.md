@@ -156,4 +156,16 @@ cd frontend && npm install && npm run dev
 
 MIT · [@zowie10](https://github.com/zowie10)
 
+---
+
+<br>
+
+> *让每一行 RTL 代码，都始于一句简单的描述。*
+
+> *AI4EDA 不是替代硬件工程师，而是让每一个有想法的人，都能跨越 RTL 的门槛。*
+
+> *星辰大海，从一行 Verilog 开始。*
+
+**NexusRTL · 让硬件设计更简单**
+
 </div>
