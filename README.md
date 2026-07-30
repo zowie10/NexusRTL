@@ -78,7 +78,7 @@
 
 **API 配置**
 
-<img src="API配置.png" width="400">
+<img src="API配置.png" width="85%">
 
 *支持 DeepSeek / OpenAI / 硅基流动 / 阿里百炼 / 智谱 / Moonshot 等，填 Key 自动拉模型列表*
 
@@ -86,7 +86,7 @@
 
 **AI 对话助手**
 
-<img src="界面自带AI助手.png" width="90%">
+<img src="界面自带AI助手.png" width="85%">
 
 *侧边滑出面板，多轮对话不丢失，代码高亮一键复制*
 
