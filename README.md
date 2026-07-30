@@ -168,4 +168,6 @@ MIT · [@zowie10](https://github.com/zowie10)
 
 **NexusRTL · 让硬件设计更简单**
 
+<img src="docs/LOGO3.jpg" width="300">
+
 </div>
