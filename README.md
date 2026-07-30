@@ -1,20 +1,68 @@
 # NexusRTL — 结构化硬件自动化设计平台
 
-基于 AI Agent 的硬件设计需求转换平台，支持自然语言 → 硬件中间表示(IR) → 可综合 Verilog RTL 代码的完整流水线。
+<p align="center">
+  <img src="产品封面.png" alt="NexusRTL 产品封面" width="600">
+</p>
 
-## ✨ 功能
+<p align="center">
+  <b>基于 AI Agent 的硬件设计需求转换平台</b><br>
+  自然语言 → 结构化 IR → 静态检查 → 可综合 Verilog RTL
+</p>
 
-- **NL→IR→RTL 三阶段流水线**：自然语言输入 → AI 提取四维度硬件 IR → 静态缺陷检查 → 生成 Verilog
-- **静态缺陷检查引擎**：14 条规则自动检测接口悬空、复位遗漏、CDC 风险等问题
-- **AI 自动修复**：一键自动修复缺陷，支持撤销
-- **双模主题**：夜间/白天模式无缝切换，动态极光背景
-- **BYOK 模式**：自带 API Key，支持 OpenAI / DeepSeek / 硅基流动等任意兼容接口
+---
+
+## 📸 产品预览
+
+<p align="center">
+  <img src="主界面.png" alt="NexusRTL 主界面" width="800">
+</p>
+
+<p align="center">
+  <b>四维度 IR 编辑器 + 实时缺陷检测 + RTL 代码预览</b>
+</p>
+
+<p align="center">
+  <img src="白天夜间模式自由切换.png" alt="白天/夜间模式" width="800">
+</p>
+
+<p align="center">
+  <b>夜间/白天双模主题，动态极光背景，毛玻璃卡片</b>
+</p>
+
+<p align="center">
+  <img src="界面自带AI助手.png" alt="AI 助手面板" width="800">
+</p>
+
+<p align="center">
+  <b>内置 AI 硬件设计助手，支持多轮对话、代码高亮、SSE 流式输出</b>
+</p>
+
+<p align="center">
+  <img src="运行图.png" alt="运行流程" width="800">
+</p>
+
+<p align="center">
+  <b>输入需求 → AI 提取 IR → 静态检查 → AI 修复 → 生成 RTL → 仿真验证</b>
+</p>
+
+---
+
+## ✨ 核心功能
+
+- **NL → IR → RTL 三阶段流水线**：自然语言输入 → LLM 提取四维度硬件中间表示 → 14 条规则静态缺陷检查 → 可综合 Verilog 代码生成
+- **静态缺陷检查引擎**：自动检测接口悬空、复位遗漏、CDC 风险、FSM 不可达等 14 类硬件设计问题
+- **AI 自动修复**：一键修复缺陷 + 撤销回退，修复后 IR 橙色高亮
+- **自动化验证闭环**：AI 生成 Testbench → Questa/Icarus 编译仿真 → matplotlib 波形图渲染
+- **双模主题**：夜间/白天模式 + 动态极光背景 + 毛玻璃卡片
+- **BYOK 模式**：自带 Key，支持 OpenAI / DeepSeek / 硅基流动 / 阿里百炼等
 - **演示模式**：无需 API Key 即可体验完整流程动画
-- **AI 对话助手**：内置硬件设计问答助手
+- **AI 对话助手**：侧边栏硬件设计问答，SSE 流式 + 代码高亮 + 一键复制
+
+---
 
 ## 🚀 快速开始
 
-### 方式一：Docker（推荐，无需安装任何环境）
+### Docker（推荐）
 
 ```bash
 git clone https://github.com/zowie10/NexusRTL.git
@@ -22,78 +70,42 @@ cd NexusRTL
 docker compose up
 ```
 
-浏览器打开 `http://localhost:8080`。
+浏览器打开 `http://localhost:8080`
 
-### 方式二：手动运行
+### 手动运行
 
-需要 Python 3.10+ 和 Node.js 18+。
+需要 Python 3.10+ 和 Node.js 18+
 
-**后端：**
 ```bash
+# 后端
 cd backend
 pip install -r requirements.txt
 python main.py
-```
 
-**前端（新开终端）：**
-```bash
+# 前端（新终端）
 cd frontend
 npm install
 npm run dev
 ```
 
-浏览器打开 `http://localhost:5173`。
+浏览器打开 `http://localhost:5173`
 
-> Windows 用户可直接双击 `start.bat` 一键启动前后端。
+> Windows 可直接双击 `start.bat` 一键启动
 
-## 📁 项目结构
-
-```
-NexusRTL/
-├── backend/
-│   ├── main.py              # FastAPI 路由 + 三阶段处理
-│   ├── models.py             # Pydantic 数据模型 + Prompt
-│   ├── static_checker.py     # 静态缺陷检查引擎 (14 条规则)
-│   └── requirements.txt
-├── frontend/
-│   ├── src/
-│   │   ├── components/       # React 组件
-│   │   ├── context/          # 状态管理
-│   │   └── data/             # 数据转换
-│   └── package.json
-├── docker-compose.yml
-├── Dockerfile
-└── start.bat                 # Windows 一键启动
-```
-
-## 🔑 使用说明
-
-1. 打开平台后填写 LLM API 配置（API 地址、Key、模型名），或点击 **观看演示** 体验完整流程
-2. 在左侧输入框描述硬件需求（如"设计一个 8 位计数器，带使能信号"）
-3. 右侧自动生成四维度 IR，点击 **执行静态检查**
-4. 如有缺陷，可选择 **AI 自动修复** 或 **手动修改**
-5. 检查通过后点击 **生成 RTL**，获得 Verilog 代码
+---
 
 ## 🛠 技术栈
 
-- 后端：Python / FastAPI / OpenAI SDK / Pydantic
-- 前端：React 19 / Vite / Tailwind CSS / Lucide Icons
-- 部署：Docker / docker-compose
+| 层 | 技术 |
+|---|---|
+| 后端 | Python / FastAPI / OpenAI SDK / Pydantic / matplotlib |
+| 前端 | React 19 / Vite / Tailwind CSS / Lucide Icons |
+| AI | LLM (BYOK) / System Prompt / JSON Mode |
+| 仿真 | Icarus Verilog / Questa / Verilator |
+| 部署 | Docker / docker-compose |
+
+---
 
 ## 📄 License
 
 MIT
-
-
-## 🔬 波形可视化调试历程
-
-以下是 VCD 波形渲染从针状脉冲到完美阶梯波的修复过程：
-
-| 阶段 | 截图 | 问题描述 | 修复 |
-|---|---|---|---|
-| 1 | ![针状脉冲](docs/waveform-step1-needle-pulses.png) | 8位信号被当作1位标量，只画LSB方波 | 修正 VCD 解析位宽识别 |
-| 2 | ![基底重叠](docs/waveform-step2-overlapping-baseline.png) | 多比特和单比特数据混在一起，底部叠方波 | 加 `width==1` 过滤 |
-| 3 | ![位截断](docs/waveform-step3-bit-truncation.png) | 纵坐标 0-1，8位数据被截断 | 修正 `$var` 解析索引 |
-| 4 | ![阶梯有缺口](docs/waveform-step4-staircase-with-droops.png) | 阶梯波出现但每个台阶掉回0 | 移除冗余零值点 |
-| 5 | ![阶梯进展](docs/waveform-step5-staircase-progress.png) | 顶部阶梯正确，但下降沿仍有污染 | 简化清洗逻辑 |
-| 6 | ![回归针状](docs/waveform-step6-regression.png) | 修复回滚，波形退化成针状 | 最终方案待完成 |
