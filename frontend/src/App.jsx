@@ -6,6 +6,7 @@ import RightPanel from './components/RightPanel';
 import DemoBanner from './components/DemoBanner';
 import ThemeToggle from './components/ThemeToggle';
 import SplashScreen from './components/SplashScreen';
+import ResizeHandle from './components/ResizeHandle';
 import AIChatPanel from './components/AIChatPanel';
 import { Settings, Play, Sparkles } from 'lucide-react';
 import { useState } from 'react';
@@ -22,6 +23,7 @@ function AppContent() {
   const { state, openSettings, closeSettings, startDemo } = useNexus();
   const [isBooting, setIsBooting] = useState(true);
   const [chatOpen, setChatOpen] = useState(false);
+  const [leftWidth, setLeftWidth] = useState(40); // 左侧百分比
 
   if (isBooting) {
     return <SplashScreen onDone={() => setIsBooting(false)} />;
@@ -104,9 +106,16 @@ function AppContent() {
 
       {/* 主内容区 */}
       <div className="flex-1 flex overflow-hidden">
-        <div className="w-[40%] min-w-[360px] max-w-[560px] h-full">
+        <div style={{ width: `${leftWidth}%`, minWidth: 300, maxWidth: 600 }} className="h-full">
           <LeftPanel />
         </div>
+        <ResizeHandle direction="horizontal" onResize={(dx) => {
+          setLeftWidth(prev => {
+            const containerWidth = window.innerWidth;
+            const newPercent = prev + (dx / containerWidth) * 100;
+            return Math.max(25, Math.min(55, newPercent));
+          });
+        }} />
         <div className="flex-1 h-full">
           <RightPanel />
         </div>

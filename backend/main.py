@@ -410,13 +410,28 @@ async def check_intent(req: NL2IRRequest, _auth=DependsOnAuth):
         response = client.chat.completions.create(
             model=req.model_name,
             messages=[
-                {"role": "system", "content": "You are a hardware design detector. Answer only: yes or no. If the user clearly describes a digital circuit or hardware module (counter, adder, FSM, FIFO, pipeline, decoder, multiplexer, etc.), answer yes. If the input is gibberish, numbers only, casual chat, or non-hardware, answer no."},
-                {"role": "user", "content": f"Is this a hardware design request?\n\n{req.message}"}
+                {"role": "system", "content": """任务：分析用户的输入是否属于或暗示了"数字逻辑/硬件电路设计需求"。
+
+【逻辑判定准则（请按此逻辑进行推理）】
+1. 关键词映射识别：如果输入中包含计数器、分频器、译码器、加法器、选择器、状态机、时钟(clk)、复位(rst)、使能(en)、位宽等任何数字逻辑术语，必须归类为硬件需求。
+2. 边界宽容原则：硬件需求往往是不完整的。诸如"设计一个带使能信号的8位计数器"或"写个3-8译码器"，即使缺少时钟和复位描述，也属于典型的初学者硬件需求，切勿将其误判为纯软件或闲聊。
+3. 负向排除条件：仅当输入是纯粹的日常问候("你好")、无意义字符，或者纯纯的软件前端开发("写个Python网页")时，才判定为非硬件需求。
+
+【输出格式红线】
+请先进行分析与推理，但在你回复的绝对最后一行，必须独占一行且仅输出以下两种确切格式之一（不要带任何其他标点符号）：
+<result>yes</result>
+或
+<result>no</result>"""},
+                {"role": "user", "content": req.message}
             ],
-            max_tokens=5, temperature=0,
+            max_tokens=200, temperature=0,
         )
-        answer = (response.choices[0].message.content or "").strip().lower()
-        return {"is_hardware": "yes" in answer or "是" in answer}
+        answer = (response.choices[0].message.content or "").strip()
+        # 解析 <result>yes</result> 或 <result>no</result>
+        import re
+        match = re.search(r'<result>\s*(yes|no)\s*</result>', answer, re.IGNORECASE)
+        is_hw = match.group(1).lower() == 'yes' if match else True  # 解析失败默认放行
+        return {"is_hardware": is_hw}
     except Exception as e:
         return {"is_hardware": True, "error": str(e)}  # 失败默认放行
 
@@ -620,6 +635,276 @@ async def chat_endpoint(req: ChatRequest, _auth=DependsOnAuth):
 
     return StreamingResponse(generate(), media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive"})
+
+
+# ── 自动化验证: Testbench 生成 + 仿真沙盒 ──────────────────
+
+class GenTBRequest(PydanticBaseModel):
+    api_url: str
+    api_key: str
+    model_name: str = "deepseek-chat"
+    ir: HardwareIR
+    rtl_code: str
+    tb_code: str = ""
+
+@app.post("/api/generate-tb")
+async def generate_tb(req: GenTBRequest, _auth=DependsOnAuth):
+    """AI 根据 IR + RTL 自动生成 Testbench"""
+    try:
+        client = _make_client(req.api_url, req.api_key)
+        response = client.chat.completions.create(
+            model=req.model_name,
+            messages=[
+                {"role": "system", "content": """你是一位资深的数字电路验证工程师。根据用户提供的 HardwareIR 和 RTL 代码，生成一个完整的、可综合的 Verilog Testbench 文件。
+
+## 要求
+1. 包含 `$dumpfile("dump.vcd")` 和 `$dumpvars(0, tb_top)` 生成波形文件
+2. 生成 `timescale 1ns/1ps
+3. 包含时钟生成（默认 10ns 周期 = 100MHz）
+4. 包含复位序列（先复位，延迟后释放）
+5. 根据 IR 中的接口信号生成对应的测试激励
+6. 使用 $monitor 打印关键信号
+7. 使用 $finish 结束仿真
+9. 只输出纯 Verilog 代码，不要 markdown 标记。"""},
+                {"role": "user", "content": f"## HardwareIR\n```json\n{req.ir.model_dump_json(indent=2, exclude_none=True)}\n```\n\n## RTL Code\n```verilog\n{req.rtl_code}\n```\n\n请生成 Testbench："},
+            ],
+            temperature=0.1, max_tokens=4096,
+        )
+        tb_code = _extract_verilog(response.choices[0].message.content or "")
+        return {"status": "success", "tb_code": tb_code}
+    except Exception as e:
+        return {"status": "error", "error_detail": str(e)}
+
+
+@app.get("/api/sim-check")
+async def sim_check(_auth=DependsOnAuth):
+    """检测系统可用的仿真器"""
+    import shutil
+    simulators = {}
+    # Icarus Verilog
+    iv = shutil.which("iverilog")
+    vp = shutil.which("vvp")
+    simulators["iverilog"] = {"available": iv is not None and vp is not None, "compile": iv, "run": vp}
+    # Questa/ModelSim
+    qsim = shutil.which("vsim") or shutil.which("questa") or shutil.which("modelsim")
+    qlog = shutil.which("vlog")
+    simulators["questa"] = {"available": qsim is not None and qlog is not None, "compile": qlog, "run": qsim}
+    # Verilator
+    vl = shutil.which("verilator")
+    simulators["verilator"] = {"available": vl is not None, "compile": vl, "run": None}
+    # VCS
+    vcs = shutil.which("vcs")
+    simulators["vcs"] = {"available": vcs is not None, "compile": vcs, "run": shutil.which("simv")}
+
+    available = [k for k, v in simulators.items() if v["available"]]
+    return {"simulators": simulators, "available": available, "any_available": len(available) > 0}
+
+
+@app.post("/api/run-simulation")
+async def run_simulation(req: GenTBRequest, _auth=DependsOnAuth):
+    """运行仿真 (自动选择可用仿真器)"""
+    import subprocess, tempfile, shutil
+
+    # 检测可用仿真器
+    sim = "iverilog"
+    if shutil.which("iverilog") and shutil.which("vvp"):
+        sim = "iverilog"
+    elif shutil.which("vlog") and (shutil.which("vsim") or shutil.which("questa")):
+        sim = "questa"
+    elif shutil.which("verilator"):
+        sim = "verilator"
+    else:
+        return {"status": "error", "error_detail": "未检测到任何仿真器。请安装以下任一工具：\n- Icarus Verilog: https://bleyer.org/icarus/\n- Questa/ModelSim\n- Verilator: https://www.veripool.org/verilator/"}
+
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            rtl_path = os.path.join(tmpdir, "dut.v")
+            tb_path = os.path.join(tmpdir, "tb.v")
+            with open(rtl_path, "w") as f: f.write(req.rtl_code)
+            with open(tb_path, "w") as f: f.write(req.tb_code)
+
+            if sim == "iverilog":
+                vvp_out = os.path.join(tmpdir, "sim.vvp")
+                cr = subprocess.run(["iverilog", "-g2012", "-o", vvp_out, rtl_path, tb_path], capture_output=True, text=True, timeout=30)
+                if cr.returncode != 0:
+                    return {"status": "error", "error_detail": f"Icarus 编译失败:\n{cr.stderr[:500]}"}
+                sr = subprocess.run(["vvp", vvp_out], capture_output=True, text=True, timeout=30)
+                return {"status": "success", "sim_output": sr.stdout[:2000], "simulator": "Icarus Verilog", "compile_warnings": cr.stderr[:300] if cr.stderr else ""}
+
+            elif sim == "questa":
+                vlog = shutil.which("vlog")
+                vsim = shutil.which("vsim") or shutil.which("questa")
+                # 创建工作库
+                subprocess.run(["vlib", "work"], capture_output=True, text=True, timeout=10, cwd=tmpdir)
+                cr = subprocess.run([vlog, "-sv", "+acc", "-work", "work", rtl_path, tb_path], capture_output=True, text=True, timeout=30, cwd=tmpdir)
+                if cr.returncode != 0:
+                    cr = subprocess.run([vlog, "+acc", rtl_path, tb_path], capture_output=True, text=True, timeout=30, cwd=tmpdir)
+                if cr.returncode != 0:
+                    return {"status": "error", "error_detail": f"Questa 编译失败:\n{cr.stderr[:800] or cr.stdout[:800]}"}
+                tb_match = re.search(r'module\s+(\w+)', req.tb_code)
+                tb_top = tb_match.group(1) if tb_match else "tb"
+                sr = subprocess.run([vsim, "-c", "-do", "run -all; quit", "-work", "work", tb_top], capture_output=True, text=True, timeout=30, cwd=tmpdir)
+                # 读取 VCD 波形文件
+                vcd_content = ""
+                vcd_path = os.path.join(tmpdir, "dump.vcd")
+                if os.path.exists(vcd_path):
+                    with open(vcd_path, "r") as f:
+                        vcd_content = f.read()[:5000]
+                # 提取信号变化摘要
+                lines = sr.stdout.split('\n')
+                summary = [l for l in lines if 'time=' in l or 'PASS' in l or 'FAIL' in l]
+                summary_text = '\n'.join(summary[:20]) if summary else sr.stdout[:1500]
+                # 生成波形图
+                waveform_b64 = ""
+                if vcd_content:
+                    try:
+                        waveform_b64 = _generate_waveform_image(vcd_content)
+                    except: pass
+                return {"status": "success", "sim_output": summary_text, "waveform": waveform_b64, "simulator": "Questa/ModelSim", "compile_warnings": cr.stderr[:300] if cr.stderr else ""}
+
+            elif sim == "verilator":
+                return {"status": "error", "error_detail": "Verilator 暂支持中。请使用 Icarus Verilog 或 Questa。"}
+
+    except subprocess.TimeoutExpired:
+        return {"status": "error", "error_detail": "仿真超时"}
+    except Exception as e:
+        return {"status": "error", "error_detail": str(e)}
+
+
+# ── VCD 波形渲染 ───────────────────────────────────────────
+
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import io, base64, re
+
+def _parse_vcd_signals(vcd_text: str):
+    """解析 VCD 文本，提取信号名和波形数据。正确处理多比特向量信号"""
+    signals = {}  # {symbol: {"name": str, "width": int}}
+    data = {}     # {name: [(time, value)]}
+    current_time = 0
+    scope_stack = []
+
+    for line in vcd_text.split('\n'):
+        stripped = line.strip()
+
+        # 时间变化
+        if stripped.startswith('#'):
+            try: current_time = int(stripped[1:])
+            except: pass
+
+        # 变量声明
+        elif stripped.startswith('$var'):
+            parts = stripped.split()
+            if len(parts) >= 5:
+                w = int(parts[2]) if len(parts) >= 3 and parts[2].isdigit() else 1
+                sym = parts[3] if len(parts) >= 4 else ''
+                name = parts[4] if len(parts) >= 5 else sym
+                if sym and name != '$end':
+                    signals[sym] = {"name": name, "width": w}
+                    if name not in data:
+                        data[name] = []
+
+        # 信号值变化
+        elif stripped and not stripped.startswith('$'):
+            # 单比特: 0sym 或 1sym
+            m1 = re.match(r'^([01xXzZ])(\S)$', stripped)
+            if m1:
+                val_char = m1.group(1)
+                sym = m1.group(2)
+                info = signals.get(sym)
+                if info:
+                    val = 1 if val_char == '1' else 0
+                    # 只记录真正的单比特信号（宽度=1），忽略多比特信号的最低比特片段
+                    if info["width"] == 1:
+                        data[info["name"]].append((current_time, val))
+                continue
+
+            # 多比特: bxxxx sym
+            m2 = re.match(r'^b([01xXzZ]+)\s+(\S+)', stripped)
+            if m2:
+                bin_str = m2.group(1)
+                sym = m2.group(2)
+                info = signals.get(sym)
+                if info:
+                    try: val = int(bin_str, 2)
+                    except: val = 0
+                    data[info["name"]].append((current_time, val))
+                continue
+
+    return data
+
+
+def _generate_waveform_image(vcd_text: str) -> str:
+    """从 VCD 文本生成暗色波形图，返回 Base64 字符串"""
+    data = _parse_vcd_signals(vcd_text)
+    if not data:
+        return ""
+
+    # 选取有数据的信号（最多8个）
+    signal_names = [name for name, vals in data.items() if len(vals) > 1][:8]
+    if not signal_names:
+        return ""
+
+    # 暗色主题设置
+    plt.style.use('dark_background')
+    fig, axes = plt.subplots(len(signal_names), 1, figsize=(12, 2.5 * len(signal_names)), sharex=True)
+    if len(signal_names) == 1:
+        axes = [axes]
+
+    fig.patch.set_facecolor('#0f172a')
+
+    for ax, name in zip(axes, signal_names):
+        vals = [v for v in data.get(name, []) if v[1] >= 0]
+        vals.sort(key=lambda v: v[0])
+        if not vals: continue
+
+        # 添加仿真结束时刻的保持点
+        max_time = max(v[0] for v in vals)
+        vals.append((max_time + 100, vals[-1][1]))
+
+        times = [v[0] for v in vals]
+        values = [v[1] for v in vals]
+        ax.step(times, values, where='post', color='#22d3ee', linewidth=1.5)
+
+        # 样式
+        ax.set_facecolor('#0f172a')
+        ax.set_ylabel(name, color='#e2e8f0', fontsize=9, rotation=0, labelpad=60)
+        ax.tick_params(colors='#64748b', labelsize=8)
+        ax.grid(True, alpha=0.15, color='#334155')
+        ax.spines['top'].set_visible(False)
+        ax.spines['right'].set_visible(False)
+        ax.spines['bottom'].set_color('#334155')
+        ax.spines['left'].set_color('#334155')
+
+    # 时间轴标签
+    ax_time = axes[-1] if len(signal_names) > 1 else axes[0]
+    unit = 'ns'
+    divisor = 1000
+    ax_time.set_xlabel(f'时间 ({unit})', color='#64748b')
+    # 将原始时间单位转换为 ns
+    def tick_formatter(x, _):
+        return f'{x/divisor:.0f}'
+    ax_time.xaxis.set_major_formatter(plt.FuncFormatter(tick_formatter))
+
+    plt.tight_layout(pad=0.5)
+
+    # 转 Base64
+    buf = io.BytesIO()
+    fig.savefig(buf, format='png', dpi=120, bbox_inches='tight', facecolor='#0f172a')
+    buf.seek(0)
+    img_base64 = base64.b64encode(buf.read()).decode('utf-8')
+    plt.close(fig)
+    buf.close()
+
+    return f"data:image/png;base64,{img_base64}"
+
+
+@app.get("/api/waveform/{sim_id}")
+async def get_waveform(sim_id: str, _auth=DependsOnAuth):
+    """根据仿真 ID 获取波形图（当前简化：直接从最新 VCD 生成）"""
+    # 简化实现：直接返回固定提示
+    return {"status": "ok", "message": "波形图需仿真后生成"}
 
 
 # ── 第三步: IR → RTL (SSE 流式) ──────────────────────────────

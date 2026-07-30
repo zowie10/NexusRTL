@@ -65,9 +65,9 @@ export function frontendToBackendIR(state) {
         .filter(d => d.id && !d.id.startsWith('cdf-dp-'))
         .map((d, i) => ({
           signal_name: d.triggerSource || `signal_${i}`,
-          trigger_condition: '',
-          source_signals: d.logicExpr ? [d.logicExpr] : [],
-          logic_description: d.dataPath || d.logicExpr || '',
+          trigger_condition: d.dataPath || '',
+          source_signals: [],
+          logic_description: d.logicExpr || d.dataPath || '',
         })),
       data_path_logic: controlDataFlow
         .filter(d => d.id && d.id.startsWith('cdf-dp-'))
@@ -85,7 +85,7 @@ export function frontendToBackendIR(state) {
         : 'wrap',
       clock_frequency_mhz: 50.0,
       max_latency_cycles: null,
-      additional_constraints: constraints.map(c => `${c.overflowHandling || ''}; ${c.resetValue || ''}; ${c.edgeCase || ''}`).filter(s => s.replace(/;\s*/g, '').trim()),
+      additional_constraints: constraints.map(c => c.edgeCase || '').filter(s => s.trim()),
     },
     notes: notes || '',
     exception_logic: exceptionLogic || '',
@@ -161,7 +161,7 @@ export function backendToFrontendIR(ir) {
     id: 'con-1',
     overflowHandling: con.overflow_handling || 'wrap',
     resetValue: con.reset_value || '0',
-    edgeCase: (con.additional_constraints || []).join('; ') || `时钟 ${con.clock_frequency_mhz || 50}MHz`,
+    edgeCase: (con.additional_constraints || []).join('; ') || con.edgeCase || '',
   }];
 
   return {

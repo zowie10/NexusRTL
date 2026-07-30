@@ -1,10 +1,6 @@
 """
-NexusRTL 静态缺陷检查引擎 (Static Checker)
-
-纯本地规则引擎 — 不调用大模型，基于预定义规则对 HardwareIR 做检查。
-Fatal 级缺陷 → 中断流程；Warning 级 → 可忽略。
+NexusRTL 静态缺陷检查引擎 — 14条规则，用户友好提示
 """
-
 from __future__ import annotations
 from typing import Optional
 from dataclasses import dataclass, field
@@ -75,18 +71,18 @@ class StaticChecker:
 
     def check_interface_empty(self):
         if not self.ir.interface_def:
-            self.ctx.fatal("接口定义为空", "interface_def 为空，至少需要 clk 和 rst_n。",
-                           "请补充接口定义", "interface_def",
+            self.ctx.fatal("接口定义为空", "①号表格(接口定义)为空，至少需要 clk 和 rst_n。",
+                           "请在①号表格中添加接口信号", "interface_def",
                            ["添加 clk (input, 1bit)", "添加 rst_n (input, 1bit)"])
 
     def check_output_dangling(self):
         for sig_name in self.ctx.output_signals:
             if sig_name not in self.ctx.triggered_signals:
                 self.ctx.fatal(
-                    f"接口悬空: '{sig_name}' 缺少触发源",
-                    f"输出信号 '{sig_name}' 在 trigger_sources 中没有驱动逻辑定义。",
-                    f"请补充 '{sig_name}' 的 trigger_source", f"trigger_sources[signal_name={sig_name}]",
-                    [f"在 trigger_sources 中新增条目，signal_name='{sig_name}'", f"填写 '{sig_name}' 的 logic_description"])
+                    f"接口悬空: '{sig_name}' 缺少驱动逻辑",
+                    f"输出信号 '{sig_name}' 在③号表格(控制与数据流)中没有驱动定义。",
+                    f"请在③号表格中为 '{sig_name}' 添加一行", f"trigger_sources[signal_name={sig_name}]",
+                    [f"在③号表格中新增一行，触发源填 '{sig_name}'", f"在逻辑表达式列填写 '{sig_name}' 的驱动方式"])
 
     def check_fsm_reset(self):
         fsm = self.ir.timing_fsm
@@ -95,18 +91,18 @@ class StaticChecker:
         reset_value = (self.ir.constraints.reset_value or "").strip()
         if not reset_value:
             self.ctx.fatal(
-                "FSM 复位遗漏: reset_value 未定义",
-                f"模块包含 {len(fsm.fsm_states)} 个 FSM 状态，但 reset_value 为空。",
-                f"状态列表: {[s.name for s in fsm.fsm_states]}，请指定初始状态。",
+                "FSM 复位遗漏: 未指定初始状态",
+                f"模块包含 {len(fsm.fsm_states)} 个状态，但复位初始状态未指定。",
+                f"状态列表: {[s.name for s in fsm.fsm_states]}，请选择一个作为复位状态。",
                 "constraints.reset_value",
-                [f"设置 reset_value = '{fsm.fsm_states[0].name}'"])
+                [f"设置复位值为 '{fsm.fsm_states[0].name}'"])
         if fsm.fsm_transitions and reset_value:
             if not any(t.from_state == reset_value for t in fsm.fsm_transitions):
                 self.ctx.warn(
                     f"FSM 初始状态 '{reset_value}' 无出边",
-                    f"复位进入 '{reset_value}' 后无法迁移到其他状态。",
-                    "请补充从该状态出发的迁移", "timing_fsm.fsm_transitions",
-                    ["添加从该状态出发的 transition", "如为终止状态可忽略"])
+                    f"复位进入 '{reset_value}' 后无法切换到其他状态。",
+                    "请在②号表格中补充从该状态出发的迁移", "timing_fsm.fsm_transitions",
+                    ["在②号表格中添加从该状态出发的 transition", "如为终止状态可忽略"])
 
     def check_register_reset(self):
         keywords = ["reg", "counter", "register", "ff", "flop", "accumulator"]
@@ -117,17 +113,19 @@ class StaticChecker:
                                                for kw in ["reset", "rst", "init", "clear"]):
                     self.ctx.fatal(
                         f"复位遗漏: '{dp.name}' 缺少复位定义",
-                        f"组件 '{dp.name}' 为寄存器类时序逻辑，未体现复位行为。",
-                        f"请说明 '{dp.name}' 的复位条件", f"data_path_logic[{dp.name}]",
-                        [f"在 '{dp.name}' 的 expression 中添加复位赋值", "设置 constraints.reset_value"])
+                        f"组件 '{dp.name}' 是寄存器类时序逻辑，没有体现复位行为。",
+                        f"请在④号表格中填写复位值，或在③号表格的逻辑表达式中加入复位逻辑",
+                        f"data_path_logic[{dp.name}]",
+                        ["在④号表格的「复位初值」列填 0", "在③号表格的逻辑表达式中加入 if(!rst_n) 分支"])
 
     def check_cdc(self):
         for sig in self.ir.interface_def:
             if sig.cdc_flag and not (sig.cdc_sync_mechanism or "").strip():
                 self.ctx.warn(
-                    f"CDC 风险: '{sig.name}' 无同步机制",
-                    f"信号 '{sig.name}' 标记跨时钟域但未说明同步方案。",
-                    f"请为 '{sig.name}' 指定同步机制", f"interface_def[{sig.name}].cdc_sync_mechanism",
+                    f"CDC 风险: '{sig.name}' 跨时钟域但无同步方案",
+                    f"信号 '{sig.name}' 标记了跨时钟域(cdc=true)，但未指定同步方式。",
+                    f"请在①号表格中为 '{sig.name}' 的 CDC/跨时钟域列填写同步机制",
+                    f"interface_def[{sig.name}].cdc_sync_mechanism",
                     ["双触发器同步器 (2-FF)", "异步 FIFO", "握手协议"])
 
     def check_unused_input(self):
@@ -145,11 +143,11 @@ class StaticChecker:
                    for dp in self.ir.control_data_flow.data_path_logic):
                 continue
             self.ctx.warn(
-                f"未使用输入: '{sig_name}' 未被引用",
-                f"输入信号 '{sig_name}' 在 trigger_sources/data_path_logic 中均未被引用。",
-                f"请确认 '{sig_name}' 是否必要", f"interface_def[{sig_name}]",
-                [f"将 '{sig_name}' 添加为某 trigger_source 的 source_signal",
-                 f"在 data_path_logic 中引用 '{sig_name}'", "如不需要则从接口中删除"])
+                f"未使用输入: '{sig_name}' 没有被引用",
+                f"输入信号 '{sig_name}' 在①号表格中定义了，但在③号表格的逻辑中没用到。",
+                f"请在③号表格「逻辑表达式」列中加入 '{sig_name}'，或从①号表格中删除它",
+                f"interface_def[{sig_name}]",
+                [f"在③号表格的逻辑表达式中加入 {sig_name} 条件", "如不需要则从①号表格中删除"])
 
     def check_fsm_deadlock(self):
         fsm = self.ir.timing_fsm
@@ -160,9 +158,9 @@ class StaticChecker:
             if s.name not in outgoing:
                 self.ctx.warn(
                     f"FSM 死锁: '{s.name}' 无出边",
-                    f"状态 '{s.name}' 没有任何出发迁移。",
-                    f"请补充从 '{s.name}' 出发的迁移", "timing_fsm.fsm_transitions",
-                    ["添加 transition", "如为终止状态可忽略"])
+                    f"状态 '{s.name}' 进入后无法离开。",
+                    "请在②号表格中补充从该状态出发的迁移", "timing_fsm.fsm_transitions",
+                    ["在②号表格添加 transition", "如为终止状态可忽略"])
 
     def check_fsm_unreachable(self):
         fsm = self.ir.timing_fsm
@@ -173,10 +171,10 @@ class StaticChecker:
         for s in fsm.fsm_states:
             if s.name != reset_state and s.name not in incoming:
                 self.ctx.warn(
-                    f"FSM 不可达: '{s.name}' 缺入边",
-                    f"状态 '{s.name}' 没有任何迁移指向它，永远无法到达。",
-                    f"请为 '{s.name}' 添加入边或删除该状态", f"timing_fsm.fsm_states[{s.name}]",
-                    [f"添加指向 '{s.name}' 的 transition", "如不需要则删除该状态"])
+                    f"FSM 不可达: '{s.name}' 缺少入边",
+                    f"状态 '{s.name}' 没有任何迁移指向它，永远到不了。",
+                    "请添加指向该状态的迁移，或删除此状态", f"timing_fsm.fsm_states[{s.name}]",
+                    [f"在②号表格中添加指向 '{s.name}' 的 transition", "如不需要则删除该状态"])
 
     def check_bad_signal_ref(self):
         for ts in self.ir.control_data_flow.trigger_sources:
@@ -184,17 +182,19 @@ class StaticChecker:
                 if src_sig not in self.ctx.all_signals:
                     self.ctx.warn(
                         f"未定义信号引用: '{src_sig}'",
-                        f"trigger_source 中引用了 '{src_sig}'，但该信号不在 interface_def 中。",
-                        f"请添加 '{src_sig}' 或修正引用", f"trigger_sources[{ts.signal_name}]",
-                        [f"在 interface_def 中添加信号 '{src_sig}'", "修正 source_signals"])
+                        f"③号表格中引用了 '{src_sig}'，但①号表格中没有这个信号。",
+                        f"请在①号表格中添加 '{src_sig}'，或修正③号表格中的引用",
+                        f"trigger_sources[{ts.signal_name}]",
+                        [f"在①号表格中添加信号 '{src_sig}'", "修正③号表格中的信号名"])
 
     def check_width_unspecified(self):
         for sig in self.ir.interface_def:
             if sig.width == 0:
                 self.ctx.warn(
                     f"位宽未指定: '{sig.name}'",
-                    f"信号 '{sig.name}' ({sig.direction.value}) 位宽为 0，用户未指定。",
-                    f"请指定 '{sig.name}' 的位宽", f"interface_def[{sig.name}].width",
+                    f"信号 '{sig.name}' 的位宽为「未定义」（0），用户没有指定。",
+                    f"请在①号表格中为 '{sig.name}' 指定位宽",
+                    f"interface_def[{sig.name}].width",
                     ["指定具体位宽数值（如 8/16/32）", "在需求中补充位宽信息"])
 
     def check_notes_warnings(self):

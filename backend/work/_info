@@ -1,0 +1,61 @@
+m255
+K4
+z2
+!s11f MIXED_VERSIONS
+13
+!s112 1.1
+!i10d 8192
+!i10e 25
+!i10f 100
+cModel Technology
+Z0 dD:/Project/NexusRTL/backend
+vextracted_module
+Z1 2C:\Users\zzwmc\AppData\Local\Temp\tmpe_xokw8w\dut.v|C:\Users\zzwmc\AppData\Local\Temp\tmpe_xokw8w\tb.v
+Z2 DXx6 sv_std 3 std 0 22 @5XbY]_OacJl=`ToSm<M^0
+Z3 !s110 1785380449
+!i10b 1
+!s100 PlQi6c7PSfPDkUhdh7KE^2
+IG@4BYQRc0An;8mThkUHE[2
+S1
+R0
+Z4 w1785380448
+8C:\Users\zzwmc\AppData\Local\Temp\tmpe_xokw8w\dut.v
+FC:\Users\zzwmc\AppData\Local\Temp\tmpe_xokw8w\dut.v
+!i122 3
+L0 1 18
+Z5 VDg1SIo80bB@j0V0VzS_@n1
+Z6 OL;L;2025.2;82
+r1
+!s85 0
+31
+Z7 !s108 1785380449.000000
+!s107 C:\\Users\\zzwmc\\AppData\\Local\\Temp\\tmpe_xokw8w\\tb.v|C:\\Users\\zzwmc\\AppData\\Local\\Temp\\tmpe_xokw8w\\dut.v|
+Z8 !s90 -sv|+acc|C:\Users\zzwmc\AppData\Local\Temp\tmpe_xokw8w\dut.v|C:\Users\zzwmc\AppData\Local\Temp\tmpe_xokw8w\tb.v|
+!i113 0
+Z9 o-sv +acc -L mtiAvm -L mtiRnm -L mtiOvm -L mtiUvm -L mtiUPF -L infact
+Z10 tCvgOpt 0 defaultOptions 1085333592
+vtb_extracted_module
+R1
+R2
+R3
+!i10b 1
+!s100 AUJ2HH034dVLRL^2JBQV=1
+I661AOSL0;`f_Hc@Q47DjA3
+S1
+R0
+R4
+8C:\Users\zzwmc\AppData\Local\Temp\tmpe_xokw8w\tb.v
+FC:\Users\zzwmc\AppData\Local\Temp\tmpe_xokw8w\tb.v
+!i122 3
+L0 3 85
+R5
+R6
+r1
+!s85 0
+31
+R7
+Z11 !s107 C:\\Users\\zzwmc\\AppData\\Local\\Temp\\tmpe_xokw8w\\tb.v|C:\\Users\\zzwmc\\AppData\\Local\\Temp\\tmpe_xokw8w\\dut.v|
+R8
+!i113 0
+R9
+R10

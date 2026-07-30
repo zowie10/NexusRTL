@@ -47,6 +47,11 @@ const initialState = {
   // RTL 生成代码
   rtlCode: '',
   hasGeneratedRTL: false,
+  // 仿真
+  tbCode: '',
+  simOutput: '',
+  simRunning: false,
+  waveformUrl: '',
 
   // 按钮锁定（由 fatal 缺陷控制）
   generateLocked: true,
@@ -283,6 +288,15 @@ function nexusReducer(state, action) {
     case ActionTypes.SET_HAS_GENERATED_RTL:
       return { ...state, hasGeneratedRTL: action.payload };
 
+    case 'SET_TB_CODE':
+      return { ...state, tbCode: action.payload };
+    case 'SET_SIM_OUTPUT':
+      return { ...state, simOutput: action.payload };
+    case 'SET_SIM_RUNNING':
+      return { ...state, simRunning: action.payload };
+    case 'SET_WAVEFORM':
+      return { ...state, waveformUrl: action.payload };
+
     // 锁定
     case ActionTypes.SET_GENERATE_LOCKED:
       return { ...state, generateLocked: action.payload };
@@ -432,43 +446,27 @@ export function NexusProvider({ children }) {
       return;
     }
 
-    // 前置意图检查
+    // 前置意图检查：调 LLM 判断（5秒超时，失败默认放行）
     addMessage('system', '🔍 正在判断您的输入是否为硬件设计需求...');
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 8000); // 8秒超时
+      setTimeout(() => controller.abort(), 5000);
       const checkRes = await fetch(`${state.apiUrl}/check-intent`, {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({
-          api_url: state.llmApiUrl, api_key: state.llmApiKey,
-          model_name: state.llmModelName, message: text,
-        }),
-        signal: controller.signal,
+        method: 'POST', headers: getAuthHeaders(), signal: controller.signal,
+        body: JSON.stringify({ api_url: state.llmApiUrl, api_key: state.llmApiKey, model_name: state.llmModelName, message: text }),
       });
-      clearTimeout(timeoutId);
-      const checkData = await checkRes.json();
+      const checkData = await checkRes.json().catch(() => ({ is_hardware: true }));
       if (!checkData.is_hardware) {
-        // 弹窗让用户选择
         dispatch({ type: ActionTypes.SET_PROCESSING, payload: false });
-        const confirmed = window.confirm(
-          '⚠️ AI 判断您输入的可能不是硬件设计需求。\n\n' +
-          '如果继续，可能生成错误的代码或报错。\n\n' +
-          '是否仍然继续？'
-        );
-        if (!confirmed) {
-          addMessage('system', '已取消。请重新输入明确的硬件描述（如"设计一个8位计数器"）。');
-          return;
-        }
-        // 用户确认继续
+        const confirmed = window.confirm('⚠️ AI 判断您输入的可能不是硬件设计需求。\n\n如果继续，可能生成错误的代码或报错。\n\n是否仍然继续？');
+        if (!confirmed) { addMessage('system', '已取消。请重新输入明确的硬件描述。'); return; }
         addMessage('system', '⚠️ 用户确认继续，AI 可能产生不准确的结果。');
         dispatch({ type: ActionTypes.SET_PROCESSING, payload: true });
+      } else {
+        addMessage('system', '✅ 已识别为硬件设计需求，正在提取 IR...');
       }
     } catch (e) {
-      // 超时或网络失败不阻断，直接放行
-      if (e.name === 'AbortError') {
-        addMessage('system', '⚠️ 意图检查超时，直接进行 IR 提取...');
-      }
+      addMessage('system', '✅ 意图检查跳过，正在提取 IR...');
     }
 
     addMessage('system', '⏳ 正在调用 AI 模型提取硬件 IR，请稍候...');
@@ -663,6 +661,16 @@ export function NexusProvider({ children }) {
   const generateRTL = useCallback(async () => {
     if (state.isProcessing || state.generateLocked) return;
 
+    // 自动忽略所有未处理的警告
+    const activeWarnings = (state.defects || []).filter(d => d.type === 'warning' && !d.ignored && !d.resolved);
+    if (activeWarnings.length > 0) {
+      const updated = state.defects.map(d =>
+        activeWarnings.some(w => w.id === d.id) ? { ...d, ignored: true } : d
+      );
+      dispatch({ type: ActionTypes.SET_DEFECTS, payload: updated });
+      addMessage('system', `⏭️ 已自动忽略 ${activeWarnings.length} 个警告，正在生成 RTL...`);
+    }
+
     // 演示模式
     if (state.isDemoMode) {
       dispatch({ type: ActionTypes.SET_PROCESSING, payload: true });
@@ -824,6 +832,48 @@ export function NexusProvider({ children }) {
     // RTL
     setRtlCode,
     generateRTL,
+    // 仿真验证
+    generateTB: async () => {
+      if (!state.rtlCode || state.simRunning) return;
+      dispatch({ type: 'SET_SIM_RUNNING', payload: true });
+      addMessage('system', '🤖 正在生成 Testbench...');
+      try {
+        const backendIR = frontendToBackendIR(state);
+        const res = await fetch(`${state.apiUrl}/generate-tb`, {
+          method: 'POST', headers: getAuthHeaders(),
+          body: JSON.stringify({ api_url: state.llmApiUrl, api_key: state.llmApiKey, model_name: state.llmModelName, ir: backendIR, rtl_code: state.rtlCode }),
+        });
+        const data = await res.json();
+        if (data.status === 'success') {
+          dispatch({ type: 'SET_TB_CODE', payload: data.tb_code || '' });
+          addMessage('system', '✅ Testbench 已生成，点击"运行仿真"验证。');
+        } else {
+          addMessage('system', '❌ Testbench 生成失败: ' + (data.error_detail || ''));
+        }
+      } catch (e) { addMessage('system', '❌ 生成出错: ' + e.message); }
+      dispatch({ type: 'SET_SIM_RUNNING', payload: false });
+    },
+    runSim: async () => {
+      if (!state.tbCode || state.simRunning) return;
+      dispatch({ type: 'SET_SIM_RUNNING', payload: true });
+      addMessage('system', '⚡ 正在运行仿真...');
+      try {
+        const backendIR = frontendToBackendIR(state);
+        const res = await fetch(`${state.apiUrl}/run-simulation`, {
+          method: 'POST', headers: getAuthHeaders(),
+          body: JSON.stringify({ api_url: state.llmApiUrl, api_key: state.llmApiKey, model_name: state.llmModelName, ir: backendIR, rtl_code: state.rtlCode, tb_code: state.tbCode }),
+        });
+        const data = await res.json();
+        if (data.status === 'success') {
+          dispatch({ type: 'SET_SIM_OUTPUT', payload: data.sim_output || '' });
+          if (data.waveform) dispatch({ type: 'SET_WAVEFORM', payload: data.waveform });
+          addMessage('system', '✅ 仿真完成！');
+        } else {
+          addMessage('system', '❌ 仿真失败: ' + (data.error_detail || ''));
+        }
+      } catch (e) { addMessage('system', '❌ 仿真出错: ' + e.message); }
+      dispatch({ type: 'SET_SIM_RUNNING', payload: false });
+    },
     runStaticCheck,
     autoFixIR,
     undoFix,

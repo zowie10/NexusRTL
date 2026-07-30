@@ -83,3 +83,17 @@ NexusRTL/
 ## 📄 License
 
 MIT
+
+
+## 🔬 波形可视化调试历程
+
+以下是 VCD 波形渲染从针状脉冲到完美阶梯波的修复过程：
+
+| 阶段 | 截图 | 问题描述 | 修复 |
+|---|---|---|---|
+| 1 | ![针状脉冲](docs/waveform-step1-needle-pulses.png) | 8位信号被当作1位标量，只画LSB方波 | 修正 VCD 解析位宽识别 |
+| 2 | ![基底重叠](docs/waveform-step2-overlapping-baseline.png) | 多比特和单比特数据混在一起，底部叠方波 | 加 `width==1` 过滤 |
+| 3 | ![位截断](docs/waveform-step3-bit-truncation.png) | 纵坐标 0-1，8位数据被截断 | 修正 `$var` 解析索引 |
+| 4 | ![阶梯有缺口](docs/waveform-step4-staircase-with-droops.png) | 阶梯波出现但每个台阶掉回0 | 移除冗余零值点 |
+| 5 | ![阶梯进展](docs/waveform-step5-staircase-progress.png) | 顶部阶梯正确，但下降沿仍有污染 | 简化清洗逻辑 |
+| 6 | ![回归针状](docs/waveform-step6-regression.png) | 修复回滚，波形退化成针状 | 最终方案待完成 |

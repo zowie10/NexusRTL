@@ -1,16 +1,35 @@
 import { useNexus } from '../context/NexusContext';
 import {
-  Cable, Clock, ArrowLeftRight, Shield, StickyNote, AlertCircle,
+  Cable, Clock, ArrowLeftRight, Shield, StickyNote, AlertCircle, Copy, Check, Download,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useCallback } from 'react';
 
 export default function IREditor() {
   const { state, updateInterface, updateTimingFSM, updateControlData, updateConstraint, setNotes, setExceptionLogic } = useNexus();
   const containerRef = useRef(null);
   const highlightTimer = useRef(null);
   const [fadingHighlights, setFadingHighlights] = useState({});
+  const [copied, setCopied] = useState(false);
 
   const { interfaceDefs, timingFSM, controlDataFlow, constraints, notes, exceptionLogic, focusDefectId, highlightedCells } = state;
+
+  const irData = { interfaceDefs, timingFSM, controlDataFlow, constraints, notes, exceptionLogic };
+
+  const handleCopyIR = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(irData, null, 2));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch { /* fallback */ }
+  }, [irData]);
+
+  const handleExportIR = useCallback(() => {
+    const blob = new Blob([JSON.stringify(irData, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'nexus_ir.json'; a.click();
+    URL.revokeObjectURL(url);
+  }, [irData]);
 
   // 高亮 4 秒后消退（保留 old→new 映射用于显示）
   useEffect(() => {
@@ -53,9 +72,21 @@ export default function IREditor() {
         <div className="w-8 h-8 rounded-lg bg-accent-purple/20 flex items-center justify-center">
           <ArrowLeftRight className="w-4 h-4 text-accent-purple" />
         </div>
-        <div>
+        <div className="flex-1">
           <h2 className="text-base font-semibold text-nexus-200">结构化需求 IR 模型</h2>
           <p className="text-xs text-nexus-600">可编辑四维度硬件描述 — 点击单元格直接修改</p>
+        </div>
+        <div className="flex items-center gap-1">
+          <button onClick={handleCopyIR}
+            className="p-1.5 rounded-lg text-nexus-500 hover:text-accent-blue hover:bg-accent-blue/10 transition-all"
+            title={copied ? '已复制' : '复制 IR JSON'}>
+            {copied ? <Check className="w-4 h-4 text-accent-green" /> : <Copy className="w-4 h-4" />}
+          </button>
+          <button onClick={handleExportIR}
+            className="p-1.5 rounded-lg text-nexus-500 hover:text-accent-blue hover:bg-accent-blue/10 transition-all"
+            title="导出 JSON 文件">
+            <Download className="w-4 h-4" />
+          </button>
         </div>
       </div>
 
@@ -64,6 +95,7 @@ export default function IREditor() {
         title="① 接口定义 (Interface)"
         id="ir-section-interface"
         color="blue"
+        tooltip="这个模块有哪些输入/输出信号、每个信号多少位、方向是什么"
         columns={['信号名', '位宽', '方向', 'CDC/跨时钟域']}
         data={interfaceDefs}
         onUpdate={updateInterface}
@@ -78,6 +110,7 @@ export default function IREditor() {
         title="② 时序与状态迁移 (Timing & FSM)"
         id="ir-section-fsm"
         color="green"
+        tooltip="这个模块有没有状态？在不同状态之间怎么切换？没有的话就不用填"
         columns={['流水线级数', '状态转移', '转移条件']}
         data={timingFSM}
         onUpdate={updateTimingFSM}
@@ -92,6 +125,7 @@ export default function IREditor() {
         title="③ 控制与数据流逻辑 (Control & Data Flow)"
         id="ir-section-control"
         color="yellow"
+        tooltip="每个输出信号是怎么算出来的？由什么触发？用什么样的逻辑？"
         columns={['触发源', '逻辑表达式', '数据通路']}
         data={controlDataFlow}
         onUpdate={updateControlData}
@@ -106,6 +140,7 @@ export default function IREditor() {
         title="④ 边界约束条件 (Constraints)"
         id="ir-section-constraints"
         color="red"
+        tooltip="超出最大值怎么办？复位后初始值是什么？有没有极限情况？"
         columns={['溢出处理', '复位初值', '极限情况']}
         data={constraints}
         onUpdate={updateConstraint}
@@ -119,6 +154,10 @@ export default function IREditor() {
         <div className="flex items-center gap-2 px-4 py-2.5 border-b border-nexus-800 bg-nexus-900/50">
           <StickyNote className="w-4 h-4 text-accent-purple" />
           <span className="text-sm font-medium text-nexus-300">📝 通用注释 (Notes)</span>
+          <span className="relative group">
+            <span className="text-xs text-nexus-600 cursor-help border border-nexus-700 rounded-full w-4 h-4 inline-flex items-center justify-center">?</span>
+            <span className="absolute left-0 top-full mt-1 w-56 px-3 py-2 rounded-lg text-xs bg-nexus-800 border border-nexus-700 text-nexus-400 shadow-xl opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity z-30">AI 发现的问题或补充说明会写在这里，你也可以自己加注释</span>
+          </span>
         </div>
         <div className="p-4">
           <textarea
@@ -137,6 +176,10 @@ export default function IREditor() {
         <div className="flex items-center gap-2 px-4 py-2.5 border-b border-nexus-800 bg-nexus-900/50">
           <AlertCircle className="w-4 h-4 text-accent-yellow" />
           <span className="text-sm font-medium text-nexus-300">⚠️ 异常备选逻辑 (Exception Logic)</span>
+          <span className="relative group">
+            <span className="text-xs text-nexus-600 cursor-help border border-nexus-700 rounded-full w-4 h-4 inline-flex items-center justify-center">?</span>
+            <span className="absolute left-0 top-full mt-1 w-56 px-3 py-2 rounded-lg text-xs bg-nexus-800 border border-nexus-700 text-nexus-400 shadow-xl opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity z-30">出现异常情况时如何处理？比如计数溢出、意外输入等</span>
+          </span>
         </div>
         <div className="p-4">
           <textarea
@@ -167,12 +210,18 @@ const colorAccentMap = {
   red: 'border-accent-red/20 bg-accent-red/5',
 };
 
-function DimensionSection({ icon, title, color, columns, data, onUpdate, getRowValues, getEditableFields, emptyHint, id, highlightedCells }) {
+function DimensionSection({ icon, title, color, columns, data, onUpdate, getRowValues, getEditableFields, emptyHint, id, highlightedCells, tooltip }) {
   return (
     <div id={id} className={`card-glow rounded-xl border overflow-hidden ${colorAccentMap[color] || colorAccentMap.blue}`}>
       <div className="flex items-center gap-2 px-4 py-2.5 border-b border-nexus-800 bg-nexus-900/50">
         {icon}
         <span className="text-sm font-medium text-nexus-300">{title}</span>
+        {tooltip && (
+          <span className="relative group">
+            <span className="text-xs text-nexus-600 cursor-help border border-nexus-700 rounded-full w-4 h-4 inline-flex items-center justify-center">?</span>
+            <span className="absolute left-0 top-full mt-1 w-56 px-3 py-2 rounded-lg text-xs bg-nexus-800 border border-nexus-700 text-nexus-400 shadow-xl opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity z-30">{tooltip}</span>
+          </span>
+        )}
         <span className="ml-auto text-xs text-nexus-600">{data.length} 条记录</span>
       </div>
 
