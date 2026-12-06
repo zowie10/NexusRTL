@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import brandLogo from '../../../phtot/LOGO3.png';
+import brandLogo from '../assets/LOGO3.png';
 import './SplashScreen.css';
 
 export default function SplashScreen({ onDone, ready = false }) {
