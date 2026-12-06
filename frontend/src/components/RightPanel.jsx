@@ -18,7 +18,7 @@ export default function RightPanel() {
   const { hasGeneratedRTL } = state;
 
   return (
-    <main className="flex flex-col h-full bg-nexus-950/70 backdrop-blur-sm">
+    <main className="flex flex-col h-full bg-nexus-950">
       {/* Tab 导航 */}
       <div className="flex border-b border-nexus-800 shrink-0">
         {tabs.map((tab) => {

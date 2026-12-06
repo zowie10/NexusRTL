@@ -1,0 +1,157 @@
+================================================================================
+NexusRTL 项目代码检查报告（只读检查，未修改任何代码）
+================================================================================
+
+检查范围：backend/（main.py、models.py、static_checker.py、prompts.py、
+          simulation.py）、frontend/src/（组件、状态、数据层）、测试、
+          Docker/启动脚本、文档一致性。
+检查方式：静态走读 + 一次性命令验证（正则假阳性、字段映射崩溃已实际复现）+
+          测试执行（前端 30/30 通过；后端 11 个用例中 2 个因本机缺 pydantic
+          未能运行，其余通过/按需跳过）。
+
+--------------------------------------------------------------------------------
+一、会引发实际故障的问题（建议优先处理）
+--------------------------------------------------------------------------------
+
+[1] ★ 静态检查对 Verilog 位字面量误报 Fatal（最严重）
+    位置：static_checker.py:270 _extract_identifiers
+          static_checker.py:328 check_variable_closure（Fatal 级）
+    现象：正则 \b([a-zA-Z_]\w+)\b 会把 3'd5 拆出 "d5"、8'hFF 拆出 "hFF"。
+          这些"变量"不在接口和 data_path_logic 中，被判为"变量闭环破裂"Fatal。
+    实测：'counter == 3'd5 && state == 8'hFF'
+          → extracted: ['counter', 'd5', 'hFF', 'state']
+    后果：FSM 转移条件只要写了带位宽的常量（硬件描述中极常见），流程直接被
+          Fatal 卡死、RTL 生成锁定。后置过滤正则只挡数字开头的词，挡不住
+          "d5 / hFF"这类字母开头的词。
+    修复方向：提取标识符前先把「位宽+进制+数值」字面量（如 3'd5、8'hFF、
+          4'b1010）整体剔除，或对 'd/'h/'b/'o 字面前缀单独屏蔽。
+
+[2] ★ 校验器与 sanitize 的 _next 约定自相矛盾
+    位置：main.py:418（sanitize 明确放行 *_next 次态寄存器名）
+          models.py:142-151 check_consistency（随后 raise ValueError）
+    现象：sanitize 注释"允许次态寄存器名（以 _next 结尾）"且不做改写；
+          但 HardwareIR 构造时的 model_validator 要求 trigger_sources 的
+          signal_name 必须存在于 interface_def，否则抛 ValueError。
+    后果：acc_next 这类合法名先被放行、再被校验器拒收，整段 IR 构造失败。
+    修复方向：check_consistency 与 sanitize 采用同一套白名单（放行 *_next），
+          或 sanitize 直接把 _next 名并入合法集合。
+
+[3] ★ logic_expr 字段映射双向坏掉（已实测复现）
+    位置：main.py:1008
+          if "logic_expr" in dp and "expression" not in dp:
+              dp["expression"] = dp.pop("logicExpr")
+    现象：条件检查 snake 键 logic_expr，pop 的却是 camel 键 logicExpr。
+          - 传 {"logic_expr": "a+b"} → KeyError（崩溃）
+          - 传 {"logicExpr": "a+b"} → 条件不命中，字段被静默丢弃
+    修复方向：键名统一，两个变体都做映射（in/pop 用同一个键）。
+
+[4] ★ 降级弹窗整条链路不可达（死代码）
+    位置：前端 NexusContext.jsx:236（等 status === 'partial' 才弹 DegradeDialog）
+          后端 models.py:208（partial 仅存在于类型定义）
+          相关：DegradeDialog.jsx、runSplitMode / chooseSwitchModel /
+                continuePhase2、POST /api/nl-to-ir-split、POST /api/nl-to-ir-phase2
+    现象：后端 /api/nl-to-ir 从不返回 partial（Phase 2 失败一律走 error），
+          前端等待的降级入口永远不会触发。
+    修复方向：二选一——(a) 后端 Phase 2 超时/失败时返回 partial + 仅含
+          Phase1 接口的 IR，接通拆分/换模型降级；(b) 承认内部降级已覆盖该
+          场景，删掉弹窗与两个端点及前端死分支。
+
+--------------------------------------------------------------------------------
+二、正确性 / 安全缺口
+--------------------------------------------------------------------------------
+
+[5] JWT 鉴权前后端未接通
+    位置：后端 main.py verify_auth / /api/auth/token（JWT_SECRET 启用 Bearer）
+          前端 NexusContext.jsx getAuthHeaders()（只发 Content-Type，从不带 token）
+    后果：部署时一旦设置 JWT_SECRET，前端所有请求 401，且 UI 无登录入口。
+    修复方向：前端接 /api/auth/token 拿 token 并挂 Authorization 头；
+          或文档明确声明 JWT 仅为预留、勿在生产开启。
+
+[6] signed 自动补全嵌套错了层（缩进笔误）
+    位置：main.py:917-950（_normalize_ir_fields）
+    现象：arith 判断与两个"全量重扫 interface_def"的循环嵌在逐信号循环
+          内部，每处理一个信号就重扫全表（O(n²)）。结果幂等不出错，
+          但明显本应放在外层循环之外。
+
+[7] _nl_to_ir_two_phase 注解与返回值不符
+    位置：main.py:637 注解 -> HardwareIR；main.py:902 实际 return (ir, None)
+    后果：现有调用方侥幸写成 ir, _ = ...；任何按注解使用的新调用都会踩坑。
+
+[8] VCD 解析丢信号
+    位置：main.py:1770 _parse_vcd_signals；main.py:1800 单比特正则
+          ^([01xXzZ])(\S)$
+    现象：只匹配 1 字符 VCD 符号，信号一多、符号变 2+ 字符时被静默丢弃；
+          x/z 值被一律记成 0。
+    后果：波形缺信号、电平显示不准。
+    修复方向：符号改匹配 \S+ 并按字典解析；x/z 单独处理（保持原值/缺口）。
+
+--------------------------------------------------------------------------------
+三、文档 / 部署漂移
+--------------------------------------------------------------------------------
+
+[9]  规则数对不上：README 与技术文档写"14 条规则"，static_checker.py 的
+     run() 实际调用 24 个检查方法（文件头注释也仍写 14 条）。
+[10] backend/start.bat 硬编码 D:\Project\NexusRTL，项目现在位于
+     D:\xiangmu\NexusRTL，双击必然失败。根目录"打开.bat"才是可移植的
+     （%~dp0 + 依赖自检），但 README 只介绍 start.bat。
+[11] 技术文档引用已删除的 DemoBanner.jsx（本次未提交改动中已删除），
+     文档未同步。
+[12] backend/promptceshi.py 为旧版 prompt 草稿（内含无人引用的
+     NL2IR_SYSTEM），无任何引用；Docker 的 COPY backend/*.py 会把它
+     打进镜像。
+
+--------------------------------------------------------------------------------
+四、工程质量
+--------------------------------------------------------------------------------
+
+[13] ESLint 不通过：53 errors + 2 warnings，波及 14 个文件。要点：
+     - Workspace.jsx 在 render 期间创建组件（DimSection 等 4 处，
+       "Cannot create components during render"）——子组件每帧重挂载，
+       是输入框丢焦点一类隐性 bug 的温床；
+     - 一处 "Cannot access refs during render"；
+     - 大量未使用变量/导入（Workspace.jsx 内 LeftPanel、RightPanel、
+       ThemeToggle、ResizeHandle、AIChatPanel 等十余个导入未使用）；
+     - promptFiles.js 的控制字符正则属有意的二进制检测，为误报。
+[14] nexusReducer.js 遗留调试日志（[diff]、[APPLY_IR_FIX] 的 console.log）。
+[15] 缺陷重复上报：check_output_dangling（Fatal）与
+     check_trigger_output_parity（Warning）对同一"输出无驱动"各报一次。
+[16] 小问题：
+     - check_handshake_completeness 中 partner 变量未使用（static_checker.py:405）；
+     - models.py __all__ 漏了 AnalyzeFixRequest / AnalyzeFixResponse；
+     - main.py:174 _inject_default_policy_notes 有一段恒为 pass 的死分支；
+     - docker-compose.yml 的 version: '3.8' 已过时（仅告警）；
+     - phtot/ 目录疑似 photo 拼写错误；
+     - LLM API Key 存 localStorage（BYOK 常见做法，但存在 XSS 窃取面）。
+[17] ⚠️ git 工作区 95 个文件未提交：prompts.py、simulation.py、
+     Workspace.jsx、nexusReducer.js、backend/tests/、frontend/tests/ 等
+     核心实现多为 untracked/modified；仓库历史基本只有 README 与图片提交。
+     误操作（clean/reset）有较大丢失风险，建议尽快分批提交。
+
+--------------------------------------------------------------------------------
+五、做得好的地方（同样值得记录）
+--------------------------------------------------------------------------------
+
+- simulation.py 质量很高：危险系统任务黑名单（$system/$fopen/DPI-C 等）、
+  临时目录隔离、超时控制、许可证检测；classify_result 区分
+  passed / failed / unverified，不把"退出码 0"冒充验证通过。
+- 生成门禁严谨：generate-rtl 提交 LLM 前再跑一遍静态检查拦 Fatal；
+  前端 reducer 用 irRevision 防止"改了 IR 还用旧检查结果解锁生成"。
+- 前端测试 30/30 全过，覆盖 IR 往返不丢隐藏字段、陈旧检查不能绕过门禁、
+  修复/撤销需重新检查等关键约束。
+- TB prompt 的 NEXUSRTL_PASS/FAIL 协议与 classify_result 正则互相咬合，
+  含看门狗要求。
+- promptFiles.js 的 BOM / UTF-16 / GB18030 编码处理规范。
+
+--------------------------------------------------------------------------------
+六、优先处理建议
+--------------------------------------------------------------------------------
+
+1. 先修 [1][2][3]：改动都很小，但直接卡死流程或崩溃。
+2. 决定 [4] 降级链路是接通还是删除，避免维护两套永远对不上的流程。
+3. 尽早处理 [17] 的 git 提交问题，保护工作成果。
+4. [5] JWT：要么前端接通，要么文档明确不要开启。
+5. [8] VCD 解析与 [6][7] 属低风险但值得顺手修正的代码正确性问题。
+
+================================================================================
+（本报告为只读检查结果，检查过程中未修改任何项目文件。）
+================================================================================

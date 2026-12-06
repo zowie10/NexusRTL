@@ -1,27 +1,26 @@
+import FSMDetails, { ModuleNameEditor } from './FSMDetails';
+import CopyButton from './CopyButton';
 import { useNexus } from '../context/NexusContext';
+import { frontendToBackendIR } from '../data/irConverter.js';
+import { resolveIRTarget } from '../data/irNavigation.js';
+import useIRNavigation from './useIRNavigation';
 import {
-  Cable, Clock, ArrowLeftRight, Shield, StickyNote, AlertCircle, Copy, Check, Download,
+  Cable, Clock, ArrowLeftRight, Shield, StickyNote, AlertCircle, Download,
 } from 'lucide-react';
 import { useEffect, useRef, useState, useCallback } from 'react';
 
 export default function IREditor() {
   const { state, updateInterface, updateTimingFSM, updateControlData, updateConstraint, setNotes, setExceptionLogic } = useNexus();
   const containerRef = useRef(null);
-  const highlightTimer = useRef(null);
-  const [fadingHighlights, setFadingHighlights] = useState({});
-  const [copied, setCopied] = useState(false);
+  const navigateIR = useIRNavigation(containerRef);
 
   const { interfaceDefs, timingFSM, controlDataFlow, constraints, notes, exceptionLogic, focusDefectId, highlightedCells } = state;
 
-  const irData = { interfaceDefs, timingFSM, controlDataFlow, constraints, notes, exceptionLogic };
+  const irData = frontendToBackendIR(state);
 
-  const handleCopyIR = useCallback(async () => {
-    try {
-      await navigator.clipboard.writeText(JSON.stringify(irData, null, 2));
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch { /* fallback */ }
-  }, [irData]);
+  // 从 controlDataFlow 拆出触发器 + 数据通路两个视图
+  const triggerSources = (controlDataFlow || []).filter(r => String(r.id || '').startsWith('ts-'));
+  const dataPathLogic = (controlDataFlow || []).filter(r => String(r.id || '').startsWith('dp-'));
 
   const handleExportIR = useCallback(() => {
     const blob = new Blob([JSON.stringify(irData, null, 2)], { type: 'application/json' });
@@ -31,40 +30,24 @@ export default function IREditor() {
     URL.revokeObjectURL(url);
   }, [irData]);
 
-  // 高亮 4 秒后消退（保留 old→new 映射用于显示）
+  // 区块框高亮 4 秒渐隐，但字段文字橙色永久保留
+  const [sectionFlash, setSectionFlash] = useState({});
   useEffect(() => {
     const cells = highlightedCells || {};
     if (Object.keys(cells).length > 0) {
-      setFadingHighlights(cells);
-      const t = setTimeout(() => setFadingHighlights({}), 4000);
+      // 文字橙色由 highlightedCells 直接驱动（持久）
+      // 区块框高亮只闪 4 秒
+      setSectionFlash(cells);
+      const t = setTimeout(() => setSectionFlash({}), 4000);
       return () => clearTimeout(t);
     }
   }, [highlightedCells]);
 
-  // 缺陷卡片点跳转
   useEffect(() => {
-    if (focusDefectId && containerRef.current) {
-      // 尝试定位到具体维度 section
-      const rawId = String(focusDefectId).split('-').slice(0, -1).join('-') || focusDefectId;
-      let sectionEl = null;
-      if (rawId.includes('interface') || rawId.includes('if-')) sectionEl = document.getElementById('ir-section-interface');
-      else if (rawId.includes('fsm') || rawId.includes('timing')) sectionEl = document.getElementById('ir-section-fsm');
-      else if (rawId.includes('control') || rawId.includes('trigger') || rawId.includes('cdf')) sectionEl = document.getElementById('ir-section-control');
-      else if (rawId.includes('constraint') || rawId.includes('reset') || rawId.includes('con-')) sectionEl = document.getElementById('ir-section-constraints');
-      else sectionEl = containerRef.current;  // fallback
-
-      if (sectionEl) {
-        sectionEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        sectionEl.style.boxShadow = '0 0 0 2px #60a5fa';
-        sectionEl.style.borderRadius = '12px';
-        if (highlightTimer.current) clearTimeout(highlightTimer.current);
-        highlightTimer.current = setTimeout(() => {
-          sectionEl.style.boxShadow = '';
-          sectionEl.style.borderRadius = '';
-        }, 2000);
-      }
-    }
-  }, [focusDefectId]);
+    if (!focusDefectId) return;
+    const defect = state.defects?.find(d => focusDefectId === d.id || focusDefectId.startsWith(`${d.id}-`));
+    navigateIR(resolveIRTarget(defect?.relatedField, state));
+  }, [focusDefectId, state, navigateIR]);
 
   return (
     <div ref={containerRef} className="h-full overflow-y-auto p-5 space-y-6 transition-shadow duration-300 rounded-xl">
@@ -77,11 +60,9 @@ export default function IREditor() {
           <p className="text-xs text-nexus-600">可编辑四维度硬件描述 — 点击单元格直接修改</p>
         </div>
         <div className="flex items-center gap-1">
-          <button onClick={handleCopyIR}
+          <CopyButton getText={() => JSON.stringify(irData, null, 2)}
             className="p-1.5 rounded-lg text-nexus-500 hover:text-accent-blue hover:bg-accent-blue/10 transition-all"
-            title={copied ? '已复制' : '复制 IR JSON'}>
-            {copied ? <Check className="w-4 h-4 text-accent-green" /> : <Copy className="w-4 h-4" />}
-          </button>
+            iconClassName="w-4 h-4" title="复制 IR JSON" />
           <button onClick={handleExportIR}
             className="p-1.5 rounded-lg text-nexus-500 hover:text-accent-blue hover:bg-accent-blue/10 transition-all"
             title="导出 JSON 文件">
@@ -90,6 +71,7 @@ export default function IREditor() {
         </div>
       </div>
 
+      <ModuleNameEditor />
       <DimensionSection
         icon={<Cable className="w-4 h-4 text-accent-blue" />}
         title="① 接口定义 (Interface)"
@@ -102,10 +84,11 @@ export default function IREditor() {
         getRowValues={(row) => [row.signalName, row.bitWidth, row.direction, row.cdc]}
         getEditableFields={(row) => ({ signalName: row.signalName, bitWidth: row.bitWidth, direction: row.direction, cdc: row.cdc })}
         emptyHint="暂无接口定义"
-        highlightedCells={fadingHighlights}
+        highlightedCells={highlightedCells} flashCells={sectionFlash}
       />
 
-      <DimensionSection
+      <FSMDetails />
+      {!(state.fsmDetails?.fsm_states?.length || state.fsmDetails?.fsm_transitions?.length) && <DimensionSection
         icon={<Clock className="w-4 h-4 text-accent-green" />}
         title="② 时序与状态迁移 (Timing & FSM)"
         id="ir-section-fsm"
@@ -117,27 +100,42 @@ export default function IREditor() {
         getRowValues={(row) => [row.pipelineStages, row.stateTransition, row.condition]}
         getEditableFields={(row) => ({ pipelineStages: row.pipelineStages, stateTransition: row.stateTransition, condition: row.condition })}
         emptyHint="无需状态机"
-        highlightedCells={fadingHighlights}
-      />
+        highlightedCells={highlightedCells} flashCells={sectionFlash}
+      />}
 
       <DimensionSection
         icon={<ArrowLeftRight className="w-4 h-4 text-accent-yellow" />}
-        title="③ 控制与数据流逻辑 (Control & Data Flow)"
-        id="ir-section-control"
+        title="③ 触发源 (Trigger Sources)"
+        id="ir-section-trigger"
         color="yellow"
-        tooltip="每个输出信号是怎么算出来的？由什么触发？用什么样的逻辑？"
-        columns={['触发源', '逻辑表达式', '数据通路']}
-        data={controlDataFlow}
+        tooltip="每个输出信号由什么触发驱动？"
+        columns={['输出信号', '逻辑表达式', '触发条件']}
+        data={triggerSources}
         onUpdate={updateControlData}
-        getRowValues={(row) => [row.triggerSource, row.logicExpr, row.dataPath]}
-        getEditableFields={(row) => ({ triggerSource: row.triggerSource, logicExpr: row.logicExpr, dataPath: row.dataPath })}
-        emptyHint="暂无数据"
-        highlightedCells={fadingHighlights}
+        getRowValues={(row) => [row.signalName, row.logicExpr, row.triggerCondition]}
+        getEditableFields={(row) => ({ signalName: row.signalName, logicExpr: row.logicExpr, triggerCondition: row.triggerCondition })}
+        emptyHint="暂无触发源"
+        highlightedCells={highlightedCells} flashCells={sectionFlash}
+      />
+
+      <DimensionSection
+        icon={<ArrowLeftRight className="w-4 h-4 text-accent-green" />}
+        title="④ 数据通路 (Data Path Logic)"
+        id="ir-section-datapath"
+        color="green"
+        tooltip="内部寄存器/变量怎么更新？"
+        columns={['变量名', '更新表达式 (RHS)', '描述']}
+        data={dataPathLogic}
+        onUpdate={updateControlData}
+        getRowValues={(row) => [row.name, row.expression, row.description]}
+        getEditableFields={(row) => ({ name: row.name, expression: row.expression, description: row.description })}
+        emptyHint="暂无数据通路"
+        highlightedCells={highlightedCells} flashCells={sectionFlash}
       />
 
       <DimensionSection
         icon={<Shield className="w-4 h-4 text-accent-red" />}
-        title="④ 边界约束条件 (Constraints)"
+        title="⑤ 边界约束条件 (Constraints)"
         id="ir-section-constraints"
         color="red"
         tooltip="超出最大值怎么办？复位后初始值是什么？有没有极限情况？"
@@ -147,10 +145,10 @@ export default function IREditor() {
         getRowValues={(row) => [row.overflowHandling, row.resetValue, row.edgeCase]}
         getEditableFields={(row) => ({ overflowHandling: row.overflowHandling, resetValue: row.resetValue, edgeCase: row.edgeCase })}
         emptyHint="暂无约束"
-        highlightedCells={fadingHighlights}
+        highlightedCells={highlightedCells} flashCells={sectionFlash}
       />
 
-      <div className="rounded-xl border border-nexus-700/50 bg-nexus-900/30 overflow-hidden">
+      <div data-ir-target="notes" id="ir-section-notes" className={`rounded-xl border overflow-hidden transition-all ${sectionFlash?.__notes__ ? 'border-amber-400/60 bg-amber-400/5 ring-1 ring-amber-400/40' : 'border-nexus-700/50 bg-nexus-900/30'}`}>
         <div className="flex items-center gap-2 px-4 py-2.5 border-b border-nexus-800 bg-nexus-900/50">
           <StickyNote className="w-4 h-4 text-accent-purple" />
           <span className="text-sm font-medium text-nexus-300">📝 通用注释 (Notes)</span>
@@ -172,7 +170,7 @@ export default function IREditor() {
         </div>
       </div>
 
-      <div className="rounded-xl border border-nexus-700/50 bg-nexus-900/30 overflow-hidden">
+      <div data-ir-target="exception_logic" id="ir-section-exception" className={`rounded-xl border overflow-hidden transition-all ${sectionFlash?.__exception__ ? 'border-amber-400/60 bg-amber-400/5 ring-1 ring-amber-400/40' : 'border-nexus-700/50 bg-nexus-900/30'}`}>
         <div className="flex items-center gap-2 px-4 py-2.5 border-b border-nexus-800 bg-nexus-900/50">
           <AlertCircle className="w-4 h-4 text-accent-yellow" />
           <span className="text-sm font-medium text-nexus-300">⚠️ 异常备选逻辑 (Exception Logic)</span>
@@ -210,9 +208,9 @@ const colorAccentMap = {
   red: 'border-accent-red/20 bg-accent-red/5',
 };
 
-function DimensionSection({ icon, title, color, columns, data, onUpdate, getRowValues, getEditableFields, emptyHint, id, highlightedCells, tooltip }) {
+function DimensionSection({ icon, title, color, columns, data, onUpdate, getRowValues, getEditableFields, emptyHint, id, highlightedCells, flashCells, tooltip }) {
   return (
-    <div id={id} className={`card-glow rounded-xl border overflow-hidden ${colorAccentMap[color] || colorAccentMap.blue}`}>
+    <div data-ir-target={({ "ir-section-interface": "interface_def", "ir-section-fsm": "timing_fsm_legacy", "ir-section-trigger": "trigger_sources", "ir-section-datapath": "data_path_logic", "ir-section-constraints": "constraints" })[id]} id={id} className={`card-glow rounded-xl border overflow-hidden transition-all ${flashCells && Object.keys(flashCells).length > 0 ? 'ring-2 ring-amber-400/40' : ''} ${colorAccentMap[color] || colorAccentMap.blue}`}>
       <div className="flex items-center gap-2 px-4 py-2.5 border-b border-nexus-800 bg-nexus-900/50">
         {icon}
         <span className="text-sm font-medium text-nexus-300">{title}</span>
@@ -242,7 +240,7 @@ function DimensionSection({ icon, title, color, columns, data, onUpdate, getRowV
               const fields = getEditableFields(row);
               const fieldKeys = Object.keys(fields);
               return (
-                <tr key={row.id} className={`border-b border-nexus-800/50 hover:bg-nexus-900/30 transition-all duration-300 group ${highlightedCells?.[row.id] ? '!bg-amber-500/25 ring-2 ring-amber-400/60 shadow-[0_0_12px_rgba(251,191,36,0.3)]' : ''}`}>
+                <tr data-ir-target={row.id} key={row.id} className={`border-b border-nexus-800/50 hover:bg-nexus-900/30 transition-all duration-300 group ${flashCells?.[row.id] ? '!bg-amber-500/25 ring-2 ring-amber-400/60 shadow-[0_0_12px_rgba(251,191,36,0.3)]' : ''}`}>
                   {fieldKeys.map((key, colIdx) => (
                     <td key={colIdx} className="px-4 py-2">
                       <input

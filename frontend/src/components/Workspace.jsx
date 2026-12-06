@@ -1,0 +1,1251 @@
+import { useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { useNexus } from '../context/NexusContext';
+import { frontendToBackendIR } from '../data/irConverter.js';
+import { resolveIRTarget } from '../data/irNavigation.js';
+import useIRNavigation from './useIRNavigation';
+import ProjectModal from './ProjectModal';
+import ProjectSearchModal from './ProjectSearchModal';
+import WorkspaceSettings from './WorkspaceSettings';
+import { newSession, orderSessionsByRecentUse, sessionWithUsageName, groupSessionsByFolder, formatRelativeTime, sessionConversationTitle, sessionUsedAt } from '../data/designSessions';
+import { readPromptFile } from '../data/promptFiles';
+import GlassModal from './GlassModal';
+import GlassSelect from './GlassSelect';
+import { generationId, safeModuleName, saveBundle, storageRequest, openFolderInExplorer } from '../data/sessionStorage';
+import StatusMessage from './StatusMessage';
+import MessageRail from './MessageRail';
+import ProviderModelPicker from './ProviderModelPicker';
+import WorkflowMessage from './WorkflowMessage';
+import DefectCard from './DefectCard';
+import CopyButton from './CopyButton';
+import IRChangeSummary from './IRChangeSummary';
+import FSMDetails, { ModuleNameEditor } from './FSMDetails';
+import AIChatPanel from './AIChatPanel';
+import './WorkspacePremium.css';
+import { workspaceCopy, workspaceMessageText, workspaceSaveText, localizeWorkspaceStatus, localizeSessionName } from './workspaceCopy.js';
+import { 
+  Sparkles, ArrowRight, ArrowUpRight, CheckCircle2, FileCode2, Trash2, Pin, PinOff,
+  Moon, Sun, Plus, Folder, FolderOpen, FolderPlus, HardDrive, Mic, Send, Loader2, Cpu, Square, Play,
+  PanelLeftClose, PanelLeft, PanelRightClose, PanelRight, Check, StopCircle, Pencil, RefreshCw, Bot, Download,
+  Cable, Clock, ArrowLeftRight, Shield, StickyNote, AlertCircle, AlertTriangle, X, XCircle, Search, Settings, ChevronDown, ChevronRight, Info, Workflow, Zap, MoreVertical, Copy
+} from 'lucide-react';
+
+const promptPool = [
+  ['设计一个带使能和暂停功能的计数器模块', 'Design a counter module with enable and pause controls'],
+  ['帮我写一个8位加法器', 'Write an 8-bit adder'],
+  ['设计一个FSM状态机控制器', 'Design an FSM controller'],
+  ['设计一个异步FIFO，深度16，宽度8位', 'Design an async FIFO, depth 16, width 8'],
+  ['实现一个UART发送模块，波特率115200', 'Implement a UART TX module at 115200 baud'],
+  ['设计一个SPI主控制器，支持Mode 0', 'Design an SPI master controller, Mode 0'],
+  ['实现一个PWM发生器，占空比可调', 'Implement a PWM generator with adjustable duty cycle'],
+  ['设计一个CRC-16校验模块', 'Design a CRC-16 checksum module'],
+  ['实现一个4级流水线乘法器', 'Implement a 4-stage pipelined multiplier'],
+  ['设计一个按键消抖模块，20ms延时', 'Design a button debounce module, 20ms delay'],
+  ['实现一个频率分频器，100MHz到1Hz', 'Implement a frequency divider, 100MHz to 1Hz'],
+  ['设计一个LED流水灯控制器，8位输出', 'Design an LED chaser controller, 8-bit output'],
+  ['实现一个握手协议的FIFO读写控制器', 'Implement a handshake-based FIFO read/write controller'],
+  ['设计一个简单的总线仲裁器，4主机轮询', 'Design a simple bus arbiter, 4-master round-robin'],
+  ['实现一个数字时钟，带时分秒显示', 'Implement a digital clock with HH:MM:SS display'],
+  ['设计一个温度传感器读取模块，I2C接口', 'Design a temperature sensor reader, I2C interface'],
+  ['实现一个看门狗定时器，可配置超时', 'Implement a watchdog timer with configurable timeout'],
+  ['设计一个数据校验和模块，累加求和', 'Design a data checksum module, additive sum'],
+];
+const pickRandomChips = (count = 3) => {
+  const shuffled = [...promptPool].sort(() => Math.random() - 0.5);
+  return shuffled.slice(0, count).map(([zh, en]) => [zh, en]);
+};
+
+const stages = [['NL Spec', 'NL Spec'], ['IR 建模', 'IR Modeling'], ['静态检查', 'Static Check'], ['RTL 生成', 'RTL Generation']].map((label, index) => ({ id: index + 1, label }));
+
+const generationModes = {
+  nexus: {
+    label: ['Nexus 流程', 'Nexus Workflow'],
+    description: ['NL → IR → 静态检查 → RTL', 'NL → IR → Static Check → RTL'],
+    Icon: Workflow,
+  },
+  direct: {
+    label: ['直接 RTL', 'Direct RTL'],
+    description: ['跳过 IR 与静态检查，直接生成代码', 'Generate code directly, skipping IR and static checks'],
+    Icon: Zap,
+  },
+};
+
+function GenerationModePicker({ mode, onChange, disabled, lang }) {
+  const copy = workspaceCopy(lang);
+  const [open, setOpen] = useState(false);
+  const pickerRef = useRef(null);
+  const selected = generationModes[mode];
+  const SelectedIcon = selected.Icon;
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const closeWhenLeaving = event => {
+      if (!pickerRef.current?.contains(event.target)) setOpen(false);
+    };
+    const closeOnEscape = event => { if (event.key === 'Escape') setOpen(false); };
+    document.addEventListener('pointerdown', closeWhenLeaving);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeWhenLeaving);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [open]);
+
+  return <div ref={pickerRef} className="workspace-mode-picker">
+    <button type="button" className="workspace-mode-trigger" onClick={() => setOpen(value => !value)}
+      disabled={disabled} aria-haspopup="menu" aria-expanded={open} aria-label={`${copy('生成模式：', 'Generation mode: ')}${copy(...selected.label)}`}>
+      <SelectedIcon size={15}/><span>{copy(...selected.label)}</span><ChevronDown size={14} className={open ? 'is-open' : ''}/>
+    </button>
+    {open && <div className="workspace-mode-menu glass-dropdown-surface" role="menu" aria-label={copy('选择生成模式', 'Select generation mode')}>
+      <p className="workspace-mode-menu-heading">{copy('生成模式', 'Generation mode')}</p>
+      {Object.entries(generationModes).map(([id, option]) => {
+        const Icon = option.Icon;
+        return <button type="button" key={id} role="menuitemradio" aria-checked={mode === id}
+          className="workspace-mode-option" onClick={() => { onChange(id); setOpen(false); }}>
+          <Icon size={16}/><span><strong>{copy(...option.label)}</strong><small>{copy(...option.description)}</small></span>
+          {mode === id && <Check size={15} className="workspace-mode-check"/>}
+        </button>;
+      })}
+    </div>}
+  </div>;
+}
+
+export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 'system', onOpenSettings, storageConfig = null, storageError = '', onReady }) {
+  const copy = workspaceCopy(lang);
+  const { state, updateMessage, sessionId, sessions, sessionReady, sessionError, switchSession, updateSessions, setWorkspaceUI, isSessionVisible: isSessionCurrent, setSaveDestination, submitNL, generateDirectRTL, runStaticCheck, pauseTask, autoFixIR, generateRTL, generateTB, undoFix, updateInterface, updateTimingFSM, updateControlData, updateConstraint, setNotes, setExceptionLogic, ignoreDefect } = useNexus();
+  const input = state.workspaceUI?.input || '';
+  const generationMode = state.workspaceUI?.generationMode || 'nexus';
+  const directRun = state.workspaceUI?.directRun || false;
+  const rtlLanguage = state.workspaceUI?.rtlLanguage || 'verilog';
+  const languagePicker = <GlassSelect id="workspace-rtl-language" label={copy('RTL 语言', 'RTL language')} value={rtlLanguage}
+    onChange={value => setWorkspaceUI({ rtlLanguage: value })} disabled={state.isProcessing || state.simRunning} className="text-xs"
+    options={[{ value: 'verilog', label: 'Verilog' }, { value: 'systemverilog', label: 'SystemVerilog' }]} />;
+  const setInput = value => setWorkspaceUI({ input: typeof value === 'function' ? value(input) : value });
+  const setGenerationMode = value => setWorkspaceUI({ generationMode: value });
+  const setDirectRun = value => setWorkspaceUI({ directRun: value });
+  const [importing, setImporting] = useState(false);
+  const [importNotice, setImportNotice] = useState(null);
+  const promptFileRef = useRef(null);
+  const importSequence = useRef(0);
+  const [sidebarOn, setSidebarOn] = useState(() => !window.matchMedia('(max-width: 600px)').matches);
+  const [listening, setListening] = useState(false);
+  const [exportError, setExportError] = useState('');
+  const [showProjectModal, setShowProjectModal] = useState(false);
+  const projects = orderSessionsByRecentUse(sessions.filter(row => !row.hidden && (row.project || row.snapshot?.messages?.some(message => message.role === 'user') || (row.sessionId === sessionId && state.messages.some(message => message.role === 'user'))))).map(sessionWithUsageName);
+  const activeRecord = sessions.find(row => row.sessionId === sessionId);
+  const activeProject = activeRecord?.project || null;
+  const [projectError, setProjectError] = useState('');
+  const [projectNotice, setProjectNotice] = useState('');
+  const [projectSearch, setProjectSearch] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleteFolderTarget, setDeleteFolderTarget] = useState(null);
+  const [collapsedFolders, setCollapsedFolders] = useState({});
+  const [folderMenuKey, setFolderMenuKey] = useState(null);
+  const [renameTarget, setRenameTarget] = useState(null);
+  const [conversationName, setConversationName] = useState('');
+  const [projectActionBusy, setProjectActionBusy] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [editingMsg, setEditingMsg] = useState(null);
+  const [manualCards, setManualCards] = useState({});
+  const [showIRPanel, setShowIRPanel] = useState(false);
+  const irPanelRef = useRef(null);
+  const navigateIR = useIRNavigation(irPanelRef);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [showAITip, setShowAITip] = useState(true);
+  const [showChips, setShowChips] = useState(true);
+  const [hiddenChips, setHiddenChips] = useState([]);
+  const [randomChips, setRandomChips] = useState(() => pickRandomChips());
+  const hasSent = state.messages.some(message => message.role === 'user');
+  useEffect(() => {
+    importSequence.current += 1;
+    setImporting(false); setImportNotice(null); setManualCards(state.workspaceUI?.manualCards || {}); setEditingMsg(null);
+    setShowIRPanel(Boolean(state.interfaceDefs?.length)); setChatOpen(false);
+    setSaveResults({}); setExportIntent(null); setExportChoice(false); setExportError('');
+    setProjectNotice(''); setProjectError('');
+  }, [sessionId]);
+  const timelineLatestMsg = state.messages.filter(m => m.kind).at(-1);
+  const timelineLatest = timelineLatestMsg?.id;
+  const isBusy = state.isProcessing || state.simRunning;
+  const pausedResumeAction = !isBusy && timelineLatestMsg?.status === 'cancelled' && timelineLatestMsg.revision === state.irRevision
+    ? (timelineLatestMsg.kind === 'tb' ? generateTB
+      : timelineLatestMsg.kind === 'rtl' ? (timelineLatestMsg.direct ? () => generateDirectRTL(state.nlInput || state.messages.find(m => m.role === 'user')?.content || '') : !state.generateLocked ? generateRTL : null)
+      : timelineLatestMsg.kind === 'check' ? runStaticCheck
+      : timelineLatestMsg.operation === 'ir' ? () => submitNL(timelineLatestMsg.requestText)
+      : timelineLatestMsg.operation === 'fix' ? autoFixIR : null)
+    : null;
+  const [saveResults, setSaveResults] = useState({});
+  const [exportIntent, setExportIntent] = useState(null);
+  const [exportChoice, setExportChoice] = useState(false);
+  const [exportSaving, setExportSaving] = useState(false);
+  const [warningConfirmOpen, setWarningConfirmOpen] = useState(false);
+  const remainingWarnings = (state.defects || []).filter(d => d.type === 'warning' && !d.ignored && !d.resolved);
+  const requestGenerateRTL = () => {
+    if (remainingWarnings.length > 0) {
+      setWarningConfirmOpen(true);
+      return;
+    }
+    generateRTL();
+  };
+  const confirmIgnoreAndGenerateRTL = () => {
+    for (const w of remainingWarnings) ignoreDefect(w.id);
+    setWarningConfirmOpen(false);
+    generateRTL();
+  };
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => {
+    if (saveResults.export?.status !== 'success') return undefined;
+    const timer = setTimeout(() => {
+      setSaveResults(previous => previous.export?.status === 'success' ? { ...previous, export: null } : previous);
+    }, 5500);
+    return () => clearTimeout(timer);
+  }, [saveResults.export]);
+  useLayoutEffect(() => { setSaveDestination({ project: activeProject, config: storageConfig, apiUrl: state.apiUrl }); }, [activeProject, storageConfig, state.apiUrl, setSaveDestination]);
+  const persist = useCallback(async (key, destination, bundle, authorize = false) => {
+    setSaveResults(previous => ({ ...previous, [key]: { status: 'pending', destination, bundle } }));
+    try {
+      const result = await saveBundle(destination?.apiUrl || state.apiUrl, destination, bundle, authorize);
+      if (mounted.current && isSessionCurrent()) {
+        const saveResult = { status: 'success', path: result.path };
+        setSaveResults(previous => ({ ...previous, [key]: { ...saveResult, destination, bundle } }));
+        updateMessage(key, undefined, { saveResult });
+      }
+      return true;
+    } catch (error) {
+      if (mounted.current && isSessionCurrent()) setSaveResults(previous => ({ ...previous, [key]: { status: 'error', error: error.message, destination, bundle } }));
+      return false;
+    }
+  }, [state.apiUrl, isSessionCurrent, updateMessage]);
+  const requestExport = bundle => {
+    const intent = { generation_id: generationId(), module_name: safeModuleName(state.moduleName), ...bundle };
+    setExportError('');
+    if (!activeProject || !activeProject.directoryHandle) { setExportIntent(intent); setExportChoice(true); }
+    else void persist('export', { project: activeProject }, intent, true);
+  };
+  const downloadCode = (code, name, language) => requestExport({ module_name: safeModuleName(code.match(/\bmodule\s+(\w+)/)?.[1] || state.moduleName), rtl_language: language || state.messages.filter(message => message.kind === 'rtl' && message.code === code).at(-1)?.rtlLanguage || 'verilog', ...(name.includes('tb') ? { tb: code } : { rtl: code }) });
+
+  const taRef = useRef(null);
+  const taRef2 = useRef(null);
+  const isDark = theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+
+  const t = {
+    newProject: copy('新建项目', 'New project'),
+    searchProject: copy('搜索项目…', 'Search projects…'),
+    recentProjects: copy('最近项目', 'Recent projects'),
+    welcomeTitle: copy('请输入您的硬件设计需求', 'Describe your hardware design needs'),
+    describe: copy('描述您需要的数字电路模块', 'Describe the digital circuit module you need'),
+    placeholder: copy('描述硬件需求...', 'Describe your hardware requirements…'),
+    importPrompt: copy('导入 TXT 提示词', 'Import TXT prompt'),
+    importPending: copy('正在读取文档…', 'Reading the file…'),
+    importDecodeError: copy('无法解码文档，请另存为 UTF-8 TXT 后重试。', 'Cannot decode the file. Save it as UTF-8 TXT and try again.'),
+    assistant: copy('打开 AI 助手', 'Open AI assistant'),
+    voice: copy('语音输入', 'Voice input'),
+    stopVoice: copy('停止语音输入', 'Stop voice input'),
+    send: copy('发送需求', 'Send requirements'),
+    check: copy('检查', 'Check'),
+    recheck: copy('再次检查', 'Check again'),
+    generateRTL: copy('生成RTL', 'Generate RTL'),
+    generateTB: copy('生成TB', 'Generate TB'),
+    copy: copy('复制', 'Copy'),
+    copyCode: copy('复制代码', 'Copy code'),
+    download: copy('下载', 'Download'),
+    close: copy('关闭', 'Close'),
+    cancel: copy('取消', 'Cancel'),
+    undo: copy('撤销', 'Undo'),
+    pin: copy('置顶', 'Pin'),
+    unpin: copy('取消置顶', 'Unpin'),
+    empty: copy('暂无数据', 'No data'),
+    rows: n => copy(`${n} 条`, `${n} ${n === 1 ? 'row' : 'rows'}`),
+    chars: n => copy(`${n} 字符`, `${n} ${n === 1 ? 'character' : 'characters'}`),
+  };
+  const importText = importing ? t.importPending : importNotice?.fileName != null
+    ? copy(`已导入 ${importNotice.fileName}，可编辑后发送。`, `Imported ${importNotice.fileName}. You can edit it before sending.`)
+    : importNotice?.decodeError ? t.importDecodeError : localizeWorkspaceStatus(importNotice?.text, lang);
+
+  const bg = isDark?'bg-zinc-950':'bg-white', surface = isDark?'bg-zinc-900':'bg-zinc-50';
+  const border = isDark?'border-zinc-800':'border-zinc-200', text = isDark?'text-zinc-200':'text-zinc-800';
+  const text2 = isDark?'text-zinc-500':'text-zinc-400', text3 = isDark?'text-zinc-600':'text-zinc-300';
+
+  const currentStage = state.currentStage||1, hasIR = (state.interfaceDefs||[]).length>0, isProcessing = state.isProcessing;
+  const hasChecked = state.messages.some(message => message.kind === 'check');
+
+  useEffect(() => {
+    return () => { importSequence.current += 1; };
+  }, [isProcessing, currentStage]);
+  useLayoutEffect(() => {
+    const resize = () => {
+      for (const ref of [taRef, taRef2]) if (ref.current) {
+        const textarea = ref.current;
+        const previousScroll = textarea.scrollTop;
+        textarea.style.height = 'auto';
+        textarea.style.height = Math.min(textarea.scrollHeight, parseFloat(getComputedStyle(textarea).maxHeight)) + 'px';
+        textarea.scrollTop = textarea.selectionEnd === textarea.value.length ? textarea.scrollHeight : previousScroll;
+      }
+    };
+    resize();
+    window.addEventListener('resize', resize);
+    return () => window.removeEventListener('resize', resize);
+  }, [input, hasSent]);
+  const importPrompt = async event => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || isProcessing || currentStage >= 2) return;
+    const sequence = ++importSequence.current;
+    setImporting(true); setImportNotice(null);
+    try {
+      const content = await readPromptFile(file);
+      if (sequence !== importSequence.current) return;
+      setInput(previous => previous.trim() ? `${previous}\n\n${content}` : content);
+      setImportNotice({ error: false, fileName: file.name });
+      (taRef.current || taRef2.current)?.focus();
+    } catch (error) {
+      if (sequence === importSequence.current) setImportNotice({ error: true, decodeError: error instanceof TypeError, text: error.message });
+    } finally { if (sequence === importSequence.current) setImporting(false); }
+  };
+
+  // IR 数据到达时自动弹出面板
+  useEffect(() => { if (hasIR) setShowIRPanel(true); }, [hasIR]);
+
+  // 快捷键
+  useEffect(()=>{
+    const handler = (e) => {
+      if ((e.ctrlKey||e.metaKey) && e.key==='k') { e.preventDefault(); setChatOpen(true); }
+      if ((e.ctrlKey||e.metaKey) && e.key==='n') { e.preventDefault(); setShowProjectModal(true); }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  },[]);
+
+
+  const handleSend = async () => { if(!input.trim()||isProcessing||importing)return; setImportNotice(null); const txt = input.trim(); const isDirect = generationMode === 'direct'; setInput(''); setDirectRun(isDirect); if(taRef.current){taRef.current.style.height='auto';}; if(taRef2.current){taRef2.current.style.height='auto';}; await (isDirect ? generateDirectRTL(txt) : submitNL(txt)); };
+  const handleKeyDown = e => { if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();handleSend();} };
+
+  const startVoice = useCallback(()=>{
+    const SR = window.SpeechRecognition||window.webkitSpeechRecognition; if(!SR)return;
+    if(listening) { setListening(false); return; }
+    const r=new SR(); r.lang=lang === 'en' ? 'en-US' : 'zh-CN'; r.interimResults=true; r.continuous=false; r.maxAlternatives=1;
+    let finalTranscript='';
+    r.onresult=e=>{
+      if (!isSessionCurrent()) return;
+      let interim='';
+      for(let i=e.resultIndex;i<e.results.length;i++){
+        const t=e.results[i][0].transcript;
+        if(e.results[i].isFinal) finalTranscript+=t; else interim+=t;
+      }
+      setInput(p=>p.replace(/\s*\[语音…\]$/,'')+(finalTranscript||interim)+(interim?' [语音…]':''));
+    };
+    r.onend=()=>{ if(isSessionCurrent()){ setInput(p=>p.replace(/\s*\[语音…\]$/,'')); setListening(false); } };
+    r.onerror=()=>{ if(isSessionCurrent()){ setInput(p=>p.replace(/\s*\[语音…\]$/,'')); setListening(false); } };
+    setListening(true);
+    try{r.start();}catch{setListening(false);}
+  },[listening, isSessionCurrent, setInput, lang]);
+
+  const selectProject = async record => {
+    if (record.sessionId === sessionId && record.taskStatus?.status !== 'complete') return;
+    await switchSession(record, { acknowledge: true });
+  };
+  const removeProject = async record => {
+    const now = Date.now();
+    if (!await updateSessions(sessions.map(row => row.sessionId === record.sessionId ? { ...row, hidden: true, deletedAt: now } : row))) return false;
+    if (record.sessionId === sessionId) return switchSession(newSession());
+    return true;
+  };
+  const removeFolderGroup = async folder => {
+    const now = Date.now();
+    const ids = new Set(folder.sessions.map(s => s.sessionId));
+    if (!await updateSessions(sessions.map(row => ids.has(row.sessionId) ? { ...row, hidden: true, deletedAt: now } : row))) return false;
+    if (ids.has(sessionId)) return switchSession(newSession());
+    return true;
+  };
+  const createConversationInFolder = async folder => {
+    setCollapsedFolders(prev => ({ ...prev, [folder.key]: false }));
+    setFolderMenuKey(null);
+    await switchSession(newSession(folder.project));
+  };
+  const copyFolderName = async folder => {
+    setFolderMenuKey(null);
+    try {
+      await navigator.clipboard?.writeText(folder.name);
+      setProjectNotice(copy(`已复制项目名称：${folder.name}`, `Copied project name: ${folder.name}`));
+    } catch {
+      setProjectNotice(folder.name);
+    }
+  };
+  const rememberFolderFsPath = async (folder, fsPath) => {
+    if (!fsPath || folder.project?.fsPath === fsPath) return;
+    const ids = new Set(folder.sessions.map(s => s.sessionId));
+    await updateSessions(sessions.map(row => ids.has(row.sessionId) && row.project
+      ? { ...row, project: { ...row.project, fsPath } }
+      : row));
+  };
+  const revealFolderInExplorer = async folder => {
+    setFolderMenuKey(null);
+    setProjectError('');
+    try {
+      const result = await openFolderInExplorer(state.apiUrl, {
+        fs_path: folder.project?.fsPath || null,
+        project_id: folder.project?.projectId || null,
+        name: folder.name,
+        rel_path: folder.path,
+      });
+      if (result?.path) await rememberFolderFsPath(folder, result.path);
+    } catch (error) {
+      if (error.status === 404) {
+        try {
+          setProjectNotice(copy('未自动定位到项目路径，请选择一次该项目文件夹以在资源管理器中打开…', 'Project path not found automatically. Select the folder once to reveal it…'));
+          const picked = await storageRequest(state.apiUrl, '/pick-directory', {
+            title: copy(`请选择项目「${folder.name}」所在的文件夹`, `Locate project folder: ${folder.name}`),
+          }, 'POST');
+          if (!picked?.path) {
+            setProjectNotice('');
+            return;
+          }
+          const opened = await openFolderInExplorer(state.apiUrl, { fs_path: picked.path });
+          if (opened?.path) {
+            await rememberFolderFsPath(folder, opened.path);
+            setProjectNotice('');
+          }
+          return;
+        } catch (pickError) {
+          setProjectError(pickError.message);
+          return;
+        }
+      }
+      setProjectError(error.message);
+    }
+  };
+  const toggleFolderCollapsed = key => {
+    setCollapsedFolders(prev => ({ ...prev, [key]: !prev[key] }));
+  };
+  useEffect(() => {
+    if (!folderMenuKey) return undefined;
+    const onPointerDown = event => {
+      if (!event.target.closest?.('.ws-folder-menu-wrap')) setFolderMenuKey(null);
+    };
+    const onKeyDown = event => {
+      if (event.key === 'Escape') setFolderMenuKey(null);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [folderMenuKey]);
+  const handleHome = async () => {
+    onHome?.();
+  };
+  const toggleProjectPin = record => { void updateSessions(sessions.map(row => row.sessionId === record.sessionId ? { ...row, pinned: !row.pinned } : row)); };
+  const exportIR = () => requestExport({ ir: frontendToBackendIR(state) });
+  const startTemporary = () => switchSession(newSession());
+  const chooseExportFolder = async () => {
+    try {
+      if (!window.showDirectoryPicker) throw new Error('请用 Chrome 或 Edge 选择文件夹，或继续后端默认保存。');
+      const directory = await window.showDirectoryPicker({ mode: 'readwrite', id: 'nexusrtl-export' });
+      const project = { name: directory.name, path: directory.name, directoryHandle: directory };
+      if (!await switchSession({ ...activeRecord, project, name: project.name, path: project.path }, { bind: true })) return;
+      setExportChoice(false);
+      const intent = exportIntent; setExportIntent(null);
+      await persist('export', { project }, intent, true);
+    } catch (error) { if (error.name !== 'AbortError') setExportError(error.message); }
+  };
+  const handleCreateProject = async info => {
+    const binding = Boolean(exportIntent);
+    const target = binding ? { ...activeRecord, project: info, name: info.name, path: info.path } : newSession(info);
+    if (!await switchSession(target, { bind: binding })) return false;
+    setProjectNotice(`项目已就绪：浏览器所选文件夹 ${info.path}；生成内容保存到 src / ir / tb。`);
+    if (exportIntent) { const intent = exportIntent; setExportIntent(null); await persist('export', { project: info }, intent, true); }
+    return true;
+  };
+  const openExistingProject = async () => {
+    try {
+      if (!window.showDirectoryPicker) throw new Error('请使用 Chrome 或 Edge 打开已有项目文件夹。');
+      const directory = await window.showDirectoryPicker({ mode: 'readwrite', id: 'nexusrtl-open-project' });
+      const file = await directory.getFileHandle('nexusrtl.project.json');
+      const data = JSON.parse(await (await file.getFile()).text());
+      if (typeof data.name !== 'string' || !data.name.trim()) throw new Error('项目配置中的名称无效。');
+      if (!isSessionCurrent()) return;
+      let existing;
+      for (const row of sessions) {
+        if (row.project?.directoryHandle && await directory.isSameEntry(row.project.directoryHandle)) { existing = row; break; }
+        if (data.projectId && row.project?.projectId === data.projectId) existing = row;
+      }
+      const project = { name: data.name, path: directory.name, directoryHandle: directory, projectId: data.projectId };
+      const target = existing ? { ...existing, project, hidden: false } : newSession(project);
+      if (await switchSession(target)) setProjectNotice(existing ? '已恢复此浏览器关联的项目会话。' : '此文件夹没有本地会话历史，已打开空白会话；磁盘项目仅保存代码文件。');
+    } catch (error) {
+      if (error.name !== 'AbortError') setProjectError(error.name === 'NotFoundError' ? '请选择含 nexusrtl.project.json 的项目文件夹。' : error.message);
+    }
+  };
+
+  // ── 表格字段更新路由 ──
+  const updateSectionField = (id, fields) => {
+    const prefix = String(id).split('-')[0];
+    if (prefix==='if') updateInterface(id,fields);
+    else if (prefix==='fsm') updateTimingFSM(id,fields);
+    else if (prefix==='cdf'||prefix==='dp') updateControlData(id,fields);
+    else if (prefix==='con') updateConstraint(id,fields);
+  };
+
+  // ── DimensionSection 组件 ──
+  const viewIRChange = (rowId) => {
+    setShowIRPanel(true);
+    navigateIR(resolveIRTarget(rowId, state));
+  };
+
+  const DimSection = ({ icon, iconBg = 'bg-slate-100 dark:bg-slate-800', title, columns, data, getValues, getFields, emptyHint, target, tooltip }) => (
+    <div data-ir-target={target} className="ws-ir-card">
+      <div className="ws-ir-card-header">
+        <span className={`ws-ir-icon-badge ${iconBg}`}>{icon}</span>
+        <span className="text-[12px] font-semibold tracking-tight text-slate-800 dark:text-slate-100 truncate">{title}</span>
+        {tooltip && <span className="relative group shrink-0"><span className="text-[10px] text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-help border border-slate-200 dark:border-slate-700 rounded-full w-4 h-4 inline-flex items-center justify-center transition-colors">?</span><span className="absolute left-0 top-full mt-1.5 w-48 px-3 py-2 rounded-xl text-[11px] leading-relaxed bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md border border-slate-200/80 dark:border-zinc-700 text-slate-600 dark:text-slate-300 shadow-lg opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity z-30">{tooltip}</span></span>}
+        <span className="ws-ir-count-pill shrink-0">{t.rows((data||[]).length)}</span>
+        <CopyButton lang={lang} getText={()=>(data||[]).map(r=>{const v=getValues(r);const f=getFields(r);return Object.keys(f).map((k,i)=>v[i]).join(' | ')}).join('\n')||'(empty)'} className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0" title={copy('复制此表', 'Copy table')} iconClassName="w-3 h-3"/>
+      </div>
+      {(data||[]).length>0 ? (
+        <table className="w-full table-fixed text-[11.5px]">
+          <thead><tr className={`border-b ${border}`}>{columns.map((c,i)=><th key={i} className={`text-left px-2.5 py-1.5 font-medium ${text2}`}>{c}</th>)}</tr></thead>
+          <tbody>
+            {(data||[]).map(row => {
+              const vals = getValues(row);
+              const fields = getFields(row);
+              const keys = Object.keys(fields);
+              return (
+                <tr key={row.id} id={`workspace-ir-${row.id}`} data-ir-target={row.id} className={`border-b ${border} last:border-b-0 hover:bg-slate-50/80 dark:hover:bg-zinc-800/30 transition-colors group`}>
+                  {keys.map((k,i)=>(<td key={k} className="px-2.5 py-1.5">
+                    {k === 'signed' ? <GlassSelect id={`workspace-ir-${row.id}-signed`} label={copy(`${row.signalName} 符号类型`, `${row.signalName} signedness`)} value={row.signed === true ? 'true' : row.signed === false ? 'false' : ''}
+                      onChange={value => updateSectionField(row.id, { signed: value === '' ? null : value === 'true' })}
+                      className={`w-full min-w-0 text-xs ${state.highlightedCells?.[row.id]?.signed ? 'text-amber-700 dark:text-amber-300 font-semibold' : text}`}
+                      options={[{ value: '', label: copy('未指定', 'Unspecified') }, { value: 'true', label: copy('有符号', 'Signed') }, { value: 'false', label: copy('无符号', 'Unsigned') }]} />
+                    : <input aria-label={`${row.id} ${columns[i]}`} value={vals[i]??''} onChange={e=>updateSectionField(row.id,{[k]:e.target.value})}
+                      className={`w-full bg-transparent rounded-md px-1.5 py-0.5 text-xs border border-transparent group-hover:border-slate-300 dark:group-hover:border-zinc-600 focus:border-blue-500 focus:bg-white dark:focus:bg-zinc-800/70 focus:outline-none font-mono ${state.highlightedCells?.[row.id]?.[k] ? 'text-amber-700 dark:text-amber-300 font-semibold' : text}`} />}
+                  </td>))}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      ) : <div className="py-5 px-3 text-[11.5px] text-slate-400 dark:text-slate-500 text-center">{emptyHint || t.empty}</div>}
+    </div>
+  );
+
+  useLayoutEffect(() => {
+    if (sessionReady) onReady?.();
+  }, [sessionReady, onReady]);
+
+  if (!sessionReady) return <div role="status" className="p-8">{copy('正在恢复本地会话…', 'Restoring local session…')}</div>;
+  return (
+    <div className="workspace-viewport flex flex-col overflow-hidden bg-[#F5F5F7] dark:bg-[#121214]">
+      <div className="flex-1 min-h-0 flex overflow-hidden workspace-shell">
+        <aside className={`workspace-sidebar ws-sidebar-glass ${sidebarOn ? 'is-expanded' : 'is-collapsed'} shrink-0 border-r ${border}`}>
+          <div className="flex flex-col h-full w-full">
+            <div className="ws-sidebar-header h-11 shrink-0 border-b border-slate-200/60 dark:border-slate-800/70">
+              <div className="ws-sidebar-brand select-none" aria-hidden={!sidebarOn}>
+                <span className="ws-sidebar-brand-logo">
+                  <img src="/logo-new.png" alt="" draggable={false} className="w-6 h-6 object-contain pointer-events-none" />
+                </span>
+                <span className="ws-sidebar-brand-name font-semibold text-[14px] tracking-tight text-slate-900 dark:text-slate-100">NexusRTL</span>
+              </div>
+              <button type="button" onClick={() => setSidebarOn(value => !value)} aria-expanded={sidebarOn}
+                aria-label={sidebarOn ? copy('折叠侧边栏', 'Collapse sidebar') : copy('展开侧边栏', 'Expand sidebar')} title={sidebarOn ? copy('折叠侧边栏', 'Collapse sidebar') : copy('展开侧边栏', 'Expand sidebar')}
+                className="ws-sidebar-toggle">
+                <span className="ws-sidebar-toggle-icons" aria-hidden="true">
+                  <PanelLeftClose className={`ws-sidebar-toggle-icon ${sidebarOn ? 'is-visible' : ''}`} />
+                  <PanelLeft className={`ws-sidebar-toggle-icon ${!sidebarOn ? 'is-visible' : ''}`} />
+                </span>
+              </button>
+            </div>
+            <div className="ws-sidebar-actions pt-3 pb-2.5 space-y-1.5 shrink-0">
+              <button type="button" aria-label={t.newProject} title={sidebarOn ? undefined : t.newProject} onClick={() => setShowProjectModal(true)}
+                className="ws-sidebar-item ws-sidebar-new-btn h-9 rounded-xl text-[12.5px] font-medium">
+                <span className="ws-sidebar-icon-slot"><span className="ws-sidebar-new-icon"><Plus className="w-3.5 h-3.5" strokeWidth={2.25} /></span></span>
+                <span className="ws-sidebar-label flex-1 text-left" aria-hidden={!sidebarOn}>{t.newProject}</span>
+              </button>
+              <button type="button" aria-label={t.searchProject} title={sidebarOn ? undefined : t.searchProject} onClick={() => setSearchOpen(true)}
+                className="ws-sidebar-item ws-sidebar-search h-[35px] rounded-xl text-[12px]">
+                <span className="ws-sidebar-icon-slot"><Search className="w-3.5 h-3.5 shrink-0 text-slate-400" /></span>
+                <span className="ws-sidebar-label flex-1 text-left" aria-hidden={!sidebarOn}>{t.searchProject}</span>
+              </button>
+              <button type="button" aria-label={copy('打开已有项目', 'Open existing project')} title={sidebarOn ? undefined : copy('打开已有项目', 'Open existing project')} onClick={openExistingProject}
+                className="ws-sidebar-item ws-sidebar-nav-btn h-[35px] rounded-xl text-[12px] font-medium">
+                <span className="ws-sidebar-icon-slot"><FolderOpen className="w-3.5 h-3.5 shrink-0 text-slate-400 dark:text-slate-500" /></span>
+                <span className="ws-sidebar-label flex-1 text-left" aria-hidden={!sidebarOn}>{copy('打开已有项目', 'Open existing project')}</span>
+              </button>
+            </div>
+            <div className="ws-sidebar-body flex-1 min-h-0 flex flex-col overflow-hidden" inert={!sidebarOn || undefined} aria-hidden={!sidebarOn}>
+              <div className="ws-sidebar-body-inner flex-1 min-h-0 flex flex-col">
+                <div className="mx-3 border-t border-slate-200/70 dark:border-slate-800/80 shrink-0" />
+                {projectNotice && <p role="status" className="text-xs text-slate-500 px-3.5 py-1.5 break-all">{localizeWorkspaceStatus(projectNotice, lang)}</p>}
+                {(sessionError || projectError) && <p role="alert" className="text-xs text-red-600 px-3.5 py-1.5">{localizeWorkspaceStatus(sessionError || projectError, lang)}</p>}
+                <div className="flex-1 overflow-y-auto px-2.5 pb-2">
+                  {(() => {
+                    const { folders: projectFolders, temporary: temporarySessions } = groupSessionsByFolder(projects);
+                    const renderSessionRow = (p, siblingCount) => {
+                      const title = sessionConversationTitle(p, lang, { siblingCount });
+                      const removeLabelName = p.project && siblingCount <= 1 ? p.project.name : title;
+                      const relTime = formatRelativeTime(sessionUsedAt(p), lang);
+                      return (
+                        <div className={`workspace-project-row ws-chat-row ${sessionId === p.sessionId ? 'is-current' : ''}`} key={p.sessionId}>
+                          <button
+                            type="button"
+                            className="workspace-project ws-chat-btn"
+                            aria-current={sessionId === p.sessionId ? 'true' : undefined}
+                            onClick={() => selectProject(p)}
+                            onDoubleClick={() => { setRenameTarget(p); setConversationName(title); }}
+                            title={title}
+                          >
+                            {p.pinned && <Pin size={11.5} className="ws-chat-pin-mark" aria-label={copy('已置顶', 'Pinned')} />}
+                            <span className="ws-chat-title">{title}</span>
+                          </button>
+                          {p.taskStatus?.status === 'complete' ? (
+                            <button type="button" className="workspace-project-task is-complete" aria-label={copy(`查看已完成的任务：${title}`, `View completed task: ${title}`)} title={copy('查看已完成的任务', 'View completed task')} onClick={() => selectProject(p)}><CheckCircle2 size={13.5} /></button>
+                          ) : p.taskStatus ? (
+                            <span className={`workspace-project-task is-${p.taskStatus.status}`} role="status" aria-label={p.taskStatus.status === 'running' ? copy(`正在执行：${p.taskStatus.label || '生成任务'}`, `Running: ${p.taskStatus.label || 'Generation task'}`) : p.taskStatus.status === 'complete' ? copy('任务已完成', 'Task completed') : p.taskStatus.status === 'error' ? copy('任务失败', 'Task failed') : copy('任务已中断', 'Task interrupted')} title={p.taskStatus.label || (p.taskStatus.status === 'complete' ? copy('任务已完成', 'Task completed') : p.taskStatus.status === 'error' ? copy('任务失败，点击项目查看', 'Task failed. Click to view.') : copy('任务执行中', 'Task running'))}>
+                              {p.taskStatus.status === 'running' ? <Loader2 size={13.5} className="animate-spin" /> : p.taskStatus.status === 'complete' ? <CheckCircle2 size={13.5} /> : <AlertCircle size={13.5} />}
+                            </span>
+                          ) : relTime ? (
+                            <span className="ws-chat-time">{relTime}</span>
+                          ) : null}
+                          <div className="workspace-project-actions">
+                            <button type="button" className="workspace-project-pin" aria-label={`${p.pinned ? t.unpin : t.pin} ${title}`} title={p.pinned ? t.unpin : t.pin} onClick={() => toggleProjectPin(p)}>{p.pinned ? <PinOff size={12.5} /> : <Pin size={12.5} />}</button>
+                            <button type="button" className="workspace-project-remove" aria-label={copy(`从最近项目移除 ${removeLabelName}`, `Remove ${removeLabelName} from recent projects`)} title={copy('删除对话（保留磁盘文件）', 'Remove conversation (keeps disk files)')} onClick={() => setDeleteTarget(p)}><Trash2 size={12.5} /></button>
+                          </div>
+                        </div>
+                      );
+                    };
+                    return (
+                      <>
+                        <section aria-label={copy('项目', 'Projects')} className="workspace-project-group">
+                          <div className="ws-folder-section-bar">
+                            <h2 className="workspace-project-group-title">{copy('项目', 'Projects')}</h2>
+                            <button type="button" className="ws-folder-section-add" aria-label={copy('新建项目文件夹', 'Create project folder')} title={copy('新建项目文件夹', 'Create project folder')} onClick={() => setShowProjectModal(true)}>
+                              <FolderPlus size={13.5} />
+                            </button>
+                          </div>
+                          {!projectFolders.length && !temporarySessions.length && (
+                            <div className="workspace-project-empty">
+                              <p>{copy('还没有最近项目', 'No recent projects')}</p>
+                              <span>{copy('新建或打开项目后，会显示在这里。', 'Create or open a project to see it here.')}</span>
+                            </div>
+                          )}
+                          {!projectFolders.length && temporarySessions.length > 0 && (
+                            <div className="workspace-project-empty ws-folder-empty-compact">
+                              <p>{copy('暂无绑定文件夹的项目', 'No folder projects yet')}</p>
+                            </div>
+                          )}
+                          {projectFolders.map(folder => {
+                            const collapsed = Boolean(collapsedFolders[folder.key]);
+                            const menuOpen = folderMenuKey === folder.key;
+                            const hasCurrent = folder.sessions.some(s => s.sessionId === sessionId);
+                            return (
+                              <div className={`ws-folder-group ${hasCurrent ? 'has-current' : ''} ${menuOpen ? 'is-menu-open' : ''}`} key={folder.key}>
+                                <div className="ws-folder-header">
+                                  <button
+                                    type="button"
+                                    className="ws-folder-toggle"
+                                    aria-expanded={!collapsed}
+                                    onClick={() => toggleFolderCollapsed(folder.key)}
+                                    title={folder.path}
+                                  >
+                                    {collapsed ? <Folder size={14} className="ws-folder-icon" /> : <FolderOpen size={14} className="ws-folder-icon" />}
+                                    <span className="ws-folder-name">{folder.name}</span>
+                                  </button>
+                                  <div className="ws-folder-actions">
+                                    <div className="ws-folder-menu-wrap">
+                                      <button
+                                        type="button"
+                                        className={`ws-folder-action-btn ${menuOpen ? 'is-active' : ''}`}
+                                        aria-label={copy(`项目菜单：${folder.name}`, `Project menu: ${folder.name}`)}
+                                        aria-expanded={menuOpen}
+                                        aria-haspopup="menu"
+                                        title={copy('更多操作', 'More actions')}
+                                        onClick={() => setFolderMenuKey(prev => prev === folder.key ? null : folder.key)}
+                                      >
+                                        <MoreVertical size={13.5} />
+                                      </button>
+                                      {menuOpen && (
+                                        <div role="menu" className="ws-folder-menu">
+                                          <button type="button" role="menuitem" className="ws-folder-menu-item" onClick={() => void createConversationInFolder(folder)}>
+                                            <Plus size={13.5} />
+                                            <span>{copy('在此项目新建对话', 'New chat in project')}</span>
+                                          </button>
+                                          <button type="button" role="menuitem" className="ws-folder-menu-item" onClick={() => void copyFolderName(folder)}>
+                                            <Copy size={13.5} />
+                                            <span>{copy('复制项目名称', 'Copy project name')}</span>
+                                          </button>
+                                          <button type="button" role="menuitem" className="ws-folder-menu-item" onClick={() => void revealFolderInExplorer(folder)}>
+                                            <FolderOpen size={13.5} />
+                                            <span>{copy('在文件资源管理器中显示', 'Reveal in File Explorer')}</span>
+                                          </button>
+                                          <div className="ws-folder-menu-divider" />
+                                          <button type="button" role="menuitem" className="ws-folder-menu-item is-danger" onClick={() => { setFolderMenuKey(null); setDeleteFolderTarget(folder); }}>
+                                            <Trash2 size={13.5} />
+                                            <span>{copy('删除项目', 'Delete project')}</span>
+                                          </button>
+                                        </div>
+                                      )}
+                                    </div>
+                                    <button
+                                      type="button"
+                                      className="ws-folder-action-btn"
+                                      aria-label={copy(`在 ${folder.name} 中新建对话`, `New conversation in ${folder.name}`)}
+                                      title={copy('在此项目新建对话', 'New chat in project')}
+                                      onClick={() => void createConversationInFolder(folder)}
+                                    >
+                                      <Plus size={14} />
+                                    </button>
+                                  </div>
+                                </div>
+                                {!collapsed && (
+                                  <div className="ws-folder-children">
+                                    {folder.sessions.map(p => renderSessionRow(p, folder.sessions.length))}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </section>
+                        {temporarySessions.length > 0 && (
+                          <section aria-label={copy('临时对话', 'Temporary chats')} className="workspace-project-group ws-temp-group">
+                            <div className="ws-folder-section-bar">
+                              <h2 className="workspace-project-group-title">{copy('临时对话', 'Temporary')}</h2>
+                              <button
+                                type="button"
+                                className="ws-folder-section-add"
+                                aria-label={copy('新建临时对话', 'New temporary chat')}
+                                title={copy('新建临时对话', 'New temporary chat')}
+                                onClick={() => void startTemporary()}
+                              >
+                                <Plus size={13.5} />
+                              </button>
+                            </div>
+                            <div className="ws-temp-list">
+                              {temporarySessions.map(p => renderSessionRow(p, temporarySessions.length))}
+                            </div>
+                          </section>
+                        )}
+                      </>
+                    );
+                  })()}
+                </div>
+              </div>
+            </div>
+            {/* 底部设置与菜单 - 始终显示 */}
+            <div className="ws-sidebar-footer mt-auto shrink-0 border-t border-slate-200/60 dark:border-slate-800/70">
+              <WorkspaceSettings lang={lang} expanded={sidebarOn} onHome={handleHome} onOpenSettings={onOpenSettings} />
+            </div>
+          </div>
+        </aside>
+
+        <main className="flex-1 min-w-0 flex overflow-hidden">
+          <div className={`workspace-conversation min-w-0 flex-1 flex flex-col border-r ${border}`}>
+            {activeProject && <div className="workspace-project-heading" role="status" aria-label={copy('当前项目', 'Current project')}><FolderOpen size={18}/><span title={activeProject.path}>{activeProject.name}</span></div>}
+            {/* 顶部步骤条 Header Bar */}
+            <div className="ws-topbar shrink-0 h-12 relative flex items-center justify-center px-4">
+              <div className="ws-stage-track">
+                {stages.map((s,i)=>(
+                  <div key={s.id} className="flex items-center">
+                    <div className={`ws-stage-pill ${currentStage===s.id ? 'is-active' : currentStage > s.id ? 'is-done' : ''}`}>
+                      <span className="ws-stage-dot" />
+                      {isProcessing&&currentStage===s.id?<Loader2 className="w-2.5 h-2.5 animate-spin text-[#007AFF] dark:text-[#0A84FF]"/>:null}
+                      <span>{copy(...s.label)}</span>
+                    </div>
+                    {i<3&&<ArrowRight className="w-2.5 h-2.5 mx-0.5 text-slate-300/80 dark:text-zinc-600" />}
+                  </div>
+                ))}
+              </div>
+              <button type="button" onClick={() => setShowIRPanel(!showIRPanel)}
+                className={`ws-ir-toggle absolute right-3 ${showIRPanel ? 'is-active' : ''}`}
+                aria-expanded={showIRPanel} aria-controls="workspace-ir-panel"
+                title={showIRPanel ? copy('折叠 IR 面板', 'Collapse IR panel') : copy('展开 IR 面板', 'Expand IR panel')}>
+                <span className="hidden sm:inline">IR</span>
+                {showIRPanel ? <PanelRightClose className="w-3.5 h-3.5" /> : <PanelRight className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+            {/* 内容区域 - 居中显示 */}
+            <div className="workspace-message-area ws-welcome-stage">
+            {!hasSent && <div className="ws-welcome-ambient" aria-hidden="true" />}
+            <MessageRail lang={lang} messages={hasSent ? state.messages : []} sessionId={sessionId} />
+            <div id="workspace-message-scroll" className={`workspace-message-scroll flex-1 min-h-0 overflow-y-auto ${(!hasSent) ? 'workspace-welcome flex items-center justify-center' : ''}`}>
+              <div className={`mx-auto ${(!hasSent) ? 'max-w-2xl w-full px-4' : 'max-w-3xl px-4 py-4'}`}>
+                {(hasSent)?<div className="space-y-3">
+                {state.messages.map((msg,i)=>{const txt = workspaceMessageText(msg, lang);
+                  if (msg.operation === 'card-fix' && msg.kind !== 'fix') return null;
+                  if (msg.kind === 'fix') return <div key={msg.id} data-message-id={msg.id}><IRChangeSummary lang={lang} report={msg.report} currentRevision={state.irRevision} onView={viewIRChange} onUndo={undoFix} canUndo={!!state.irSnapshotBeforeFix && state.lastIRFix?.revision === msg.revision && !state.rtlCode && !isBusy} busy={isBusy}/></div>;
+                  if (msg.kind) {
+                    const current = msg.revision === state.irRevision;
+                    const activeCheck = msg.kind === 'check' && msg.id === state.checkEventId && current && !state.rtlCode;
+                    const latestCheck = msg.kind === 'check' && msg.id === state.checkEventId && !state.rtlCode;
+                    const historical = !current || (msg.id !== timelineLatest && !activeCheck);
+                    const retry = current && !isProcessing && !state.simRunning ? msg.kind === 'tb' ? generateTB : msg.kind === 'rtl' ? (msg.direct ? () => generateDirectRTL(state.nlInput || state.messages.find(m => m.role === 'user')?.content || '') : !state.generateLocked ? requestGenerateRTL : null) : msg.kind === 'check' ? runStaticCheck : msg.operation === 'ir' ? () => submitNL(msg.requestText) : msg.operation === 'fix' ? autoFixIR : null : null;
+                    const body = <>
+                      {msg.kind === 'check' && msg.status === 'complete' && (() => {
+                        const cards = latestCheck ? (state.defects || []) : [];
+                        const checkIdx = state.messages.findIndex(m => m.id === msg.id);
+                        const repairedIds = new Set(
+                          checkIdx >= 0
+                            ? state.messages.slice(checkIdx + 1)
+                              .filter(m => m.kind === 'fix' && m.report?.defectId && !m.report?.undone)
+                              .map(m => m.report.defectId)
+                            : []
+                        );
+                        return <>{cards.map(d => { const key = `${sessionId}-${msg.id}-${d.id}`; return <DefectCard lang={lang} key={key} defect={d} historical={!latestCheck} repaired={repairedIds.has(d.id)} manualState={manualCards[key]} onManualStart={() => { setManualCards(previous => ({ ...previous, [key]: previous[key] || 'editing' })); setWorkspaceUI({ manualCards: { ...manualCards, [key]: manualCards[key] || 'editing' } }); }} onManualDone={() => { setManualCards(previous => ({ ...previous, [key]: 'done' })); setWorkspaceUI({ manualCards: { ...manualCards, [key]: 'done' } }); }} onJump={()=>{setShowIRPanel(true);navigateIR(resolveIRTarget(d.relatedField,state));}}/>; })}{!latestCheck && !cards.length && !!msg.defects?.length && <details><summary className="text-xs text-slate-500 cursor-pointer">{copy(`历史检查 · ${msg.defects.length} 项`, `Past check · ${msg.defects.length} ${msg.defects.length === 1 ? 'issue' : 'issues'}`)}</summary><ul className="text-xs text-slate-500 mt-2">{msg.defects.map(d=><li key={d.id}>{d.type === 'fatal' ? copy('致命', 'Fatal') : copy('警告', 'Warning')} · {d.title}</li>)}</ul></details>}</>;
+                      })()}
+                      {msg.code && (
+                        <details open={!historical} className="ws-code-card">
+                          <summary className="ws-code-header">
+                            <span className="ws-code-title">
+                              <FileCode2 className="w-3.5 h-3.5 text-blue-600 dark:text-sky-400 shrink-0" />
+                              <span>{msg.kind === 'tb' ? 'Testbench' : msg.rtlLanguage === 'systemverilog' ? 'SystemVerilog RTL' : 'Verilog RTL'}</span>
+                              <span className="ws-code-meta">{t.chars(msg.code.length)}</span>
+                            </span>
+                            <span className="ws-code-actions" onClick={e => e.stopPropagation()}>
+                              <CopyButton lang={lang} getText={() => msg.code} className="ws-code-btn" title={t.copyCode} iconClassName="w-3 h-3"><span>{t.copy}</span></CopyButton>
+                              <button type="button" onClick={() => downloadCode(msg.code, msg.kind === 'tb' ? 'nexus_tb.sv' : 'nexus_rtl.v', msg.rtlLanguage)} className="ws-code-btn"><Download className="w-3 h-3" /><span>{t.download}</span></button>
+                              <ChevronDown className="ws-code-chevron w-3.5 h-3.5" />
+                            </span>
+                          </summary>
+                          <pre className="ws-code-pre"><code>{msg.code}</code></pre>
+                        </details>
+                      )}</>;
+                    const save = saveResults[msg.id] || msg.saveResult;
+                    return <div key={msg.id} data-message-id={msg.id}><WorkflowMessage lang={lang} kind={msg.kind} status={msg.status} text={txt} failedCheck={msg.kind === 'check' && msg.status === 'complete' && !msg.passed} warningCheck={msg.warning || (msg.kind === 'check' && msg.status === 'complete' && msg.passed && msg.defects?.some(d => d.type === 'warning'))} onRetry={retry} busy={isProcessing || state.simRunning}>{body}{save && <div role={save.status === 'error' ? 'alert' : 'status'} className={`ws-save-badge ${save.status === 'error' ? 'is-error' : save.status === 'success' ? 'is-success' : ''}`}><p>{save.status === 'success' ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : save.status === 'error' ? <AlertCircle className="w-3.5 h-3.5 shrink-0" /> : <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />}<span>{workspaceSaveText(save, lang)}</span></p>{save.status === 'error' && <div className="ws-save-badge-actions"><button type="button" onClick={() => void persist(msg.id, save.destination, save.bundle, true)}>{copy('重新授权并重试保存', 'Authorize again and retry')}</button><button type="button" onClick={() => { setExportIntent(save.bundle); setExportChoice(true); }}>{copy('选择文件夹 / 后端默认保存', 'Choose folder or backend default')}</button></div>}</div>}</WorkflowMessage></div>;
+                  }
+                  return(<div key={msg.id || i} data-message-id={msg.id}>
+                  <div className={`flex ${msg.role==='user'?'justify-end':'justify-start'} group`}>
+                    <div className={`max-w-[85%] px-4 py-2.5 relative ${msg.role==='user' ? 'ws-msg-user' : 'workspace-assistant-bubble border'}`}>
+                      {editingMsg===i?<textarea autoFocus defaultValue={txt} onKeyDown={e=>{if(e.key==='Escape')setEditingMsg(null)}} className="w-full bg-transparent outline-none resize-none text-sm"/>:msg.role==='user'?<p className="whitespace-pre-wrap break-words">{txt}</p>:<StatusMessage text={txt}/>}
+                    </div>
+                  </div>
+                  </div>);})}
+
+                {/* RTL 代码块 */}
+                {state.rtlCode && !state.messages.some(m => m.kind === 'rtl') && (
+                  <>
+                  <div className="flex justify-start">
+                    <div className="workspace-assistant-bubble max-w-[95%] rounded-2xl overflow-hidden border">
+                      <div className={`flex items-center justify-between px-4 py-2 border-b ${border}`}>
+                        <span className={`text-xs font-medium font-mono ${text2}`}>📄 {copy('RTL 代码', 'RTL code')} · {t.chars(state.rtlCode.length)}</span>
+                        <div className="flex items-center gap-1">
+                          <CopyButton lang={lang} getText={()=>state.rtlCode} className={`text-[10px] flex items-center gap-1 px-2 py-0.5 rounded hover:bg-zinc-700/30 transition-colors ${text2}`} title={copy('复制 RTL 代码', 'Copy RTL code')} iconClassName="w-3 h-3">{t.copy}</CopyButton>
+                          <button onClick={() => downloadCode(state.rtlCode, 'nexus_rtl.v')} className={`text-[10px] flex items-center gap-1 px-2 py-0.5 rounded hover:bg-zinc-700/30 transition-colors ${text2}`}><Download className="w-3 h-3"/>{t.download}</button>
+                        </div>
+                      </div>
+                      <pre className="p-4 overflow-x-auto"><code className={`text-xs font-mono leading-relaxed whitespace-pre ${text}`}>{state.rtlCode}</code></pre>
+                    </div>
+                  </div>
+                  {!directRun && !state.tbCode && !state.simRunning && (
+                    <div className="flex justify-start ml-2 mt-1">
+                      <button onClick={generateTB} className="text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 transition-colors">
+                        ∟ {t.generateTB}
+                      </button>
+                    </div>
+                  )}
+                  </>
+                )}
+                {/* TB 代码块 */}
+                {state.tbCode && !state.messages.some(m => m.kind === 'tb') && (
+                  <>
+                  <div className="flex justify-start">
+                    <div className="workspace-assistant-bubble max-w-[95%] rounded-2xl overflow-hidden border">
+                      <div className={`flex items-center justify-between px-4 py-2 border-b ${border}`}>
+                        <span className={`text-xs font-medium font-mono ${text2}`}>🧪 Testbench · {t.chars(state.tbCode.length)}</span>
+                        <CopyButton lang={lang} getText={()=>state.tbCode} className={`text-[10px] flex items-center gap-1 px-2 py-0.5 rounded hover:bg-zinc-700/30 transition-colors ${text2}`} title={copy('复制 TB 代码', 'Copy testbench code')} iconClassName="w-3 h-3">{t.copy}</CopyButton>
+                      </div>
+                      <pre className="p-4 overflow-x-auto"><code className={`text-xs font-mono leading-relaxed whitespace-pre ${text}`}>{state.tbCode}</code></pre>
+                    </div>
+                  </div>
+                  </>
+                )}
+              </div>:<div className="flex flex-col items-center w-full">
+                <div className="mb-8 text-center">
+                  <div className="ws-hero-emblem">
+                    <Cpu className="w-6 h-6 text-blue-600 dark:text-sky-400" strokeWidth={1.85} />
+                  </div>
+                  <h2 className="ws-hero-title">{t.welcomeTitle}</h2>
+                  <p className="ws-hero-subtitle max-w-md mx-auto">{t.describe}</p>
+                </div>
+                {/* 输入框 - 居中显示 */}
+                <div className="w-full max-w-2xl ws-welcome-composer-wrap">
+                  <div className="workspace-composer ws-composer-shell">
+                    <div className="flex items-center gap-1.5 px-4 py-2 border-b border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/40 rounded-t-[24px]">
+                      <div className="flex-1" />
+                      {[
+                        { label:hasChecked ? t.recheck : t.check, ok: hasIR && state.generateLocked, action: runStaticCheck },
+                        { label:t.generateRTL, ok: currentStage >= 3 && !state.generateLocked && !state.rtlCode, action: requestGenerateRTL },
+                        { label:t.generateTB, ok: !directRun && !!state.rtlCode && !state.tbCode, action: generateTB },
+                      ].filter(p=>p.ok).map(p=>(
+                        <button key={p.label} onClick={p.action} disabled={isProcessing}
+                          className="ws-apple-action-btn">{p.label}</button>
+                      ))}
+                    </div>
+                    {(importing || importNotice) && <p role={importNotice?.error ? 'alert' : 'status'} className={`workspace-import-notice ${importNotice?.error ? 'is-error' : ''}`}>{importText}</p>}<div className="workspace-composer-body">
+                      <textarea ref={taRef} value={input} onChange={e=>setInput(e.target.value)} onKeyDown={handleKeyDown} placeholder={t.placeholder} rows={1} disabled={isProcessing || currentStage >= 2} className="workspace-composer-textarea resize-none outline-none bg-transparent text-slate-800 dark:text-slate-100 placeholder:text-slate-400/90 disabled:cursor-not-allowed"/>
+                      <div className="workspace-composer-toolbar">
+                      <button type="button" aria-label={t.importPrompt} title={t.importPrompt} onClick={()=>promptFileRef.current?.click()} disabled={importing || isProcessing || currentStage >= 2} className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 dark:hover:text-slate-200 shrink-0 disabled:opacity-40"><Plus className="w-[18px] h-[18px]"/></button>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {generationMode === 'direct' && input.trim() && !isProcessing && currentStage < 2 && languagePicker}
+                        <ProviderModelPicker lang={lang} onConfigure={onConfigAPI} designFlow disabled={isProcessing || state.simRunning}/>
+                        <GenerationModePicker lang={lang} mode={generationMode} onChange={setGenerationMode} disabled={isProcessing || currentStage >= 2}/>
+                        <span className="hidden sm:block w-px h-4 bg-slate-200/80 dark:bg-slate-700/80 mx-0.5" aria-hidden="true" />
+                        <button type="button" className="workspace-assistant-inline" onClick={()=>setChatOpen(true)} aria-label={t.assistant} aria-expanded={chatOpen}><Sparkles size={13}/><span>{copy('AI 助手', 'AI help')}</span></button>
+                        <button type="button" aria-label={listening ? t.stopVoice : t.voice} onClick={startVoice} className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors ${listening?'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900':'text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 dark:hover:text-slate-200'}`}>{listening ? <span className="mic-wave"><span /><span /><span /><span /><span /></span> : <Mic className="w-4 h-4"/>}</button>
+                        {isBusy ? (
+                          <button type="button" aria-label={copy('暂停运行', 'Pause')} title={copy('暂停运行', 'Pause')} onClick={pauseTask} className="ws-stop-btn"><Square className="w-3.5 h-3.5" fill="currentColor"/></button>
+                        ) : (
+                          <button type="button" aria-label={t.send} onClick={handleSend} disabled={!input.trim() || importing || isProcessing || currentStage >= 2} className="ws-send-btn"><Send className="w-4 h-4 -translate-x-[0.5px] translate-y-[0.5px]"/></button>
+                        )}
+                      </div>
+                      </div>
+                    </div>
+                  </div>
+                  {/* 示例标签 - 保留占位高度防止输入时输入框上下跳动 */}
+                  <div className={`mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 workspace-chips-area transition-opacity duration-200 ${(hasIR || input.trim()) ? 'opacity-0 pointer-events-none select-none' : 'opacity-100'}`}
+                    aria-hidden={Boolean(hasIR || input.trim())} inert={Boolean(hasIR || input.trim()) || undefined}>
+                    {randomChips.map((label,origIdx)=>({c: copy(...label),origIdx})).filter(({origIdx}) => !hiddenChips.includes(origIdx)).map(({c,origIdx}, visibleIdx)=>(
+                      <div key={origIdx} role="button" tabIndex={0} style={{ '--stagger-index': visibleIdx }}
+                        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setInput(c); taRef.current?.focus(); } }}
+                        className="ws-prompt-card group"
+                        onClick={()=>{setInput(c); taRef.current?.focus();}}>
+                        <span className="text-[12.5px] leading-relaxed font-medium text-slate-700 dark:text-slate-200 group-hover:text-slate-950 dark:group-hover:text-white pr-4 transition-colors">{c}</span>
+                        <div className="flex items-center justify-between">
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                            <span className="w-1.5 h-1.5 rounded-full bg-blue-500/60 group-hover:bg-blue-500 transition-colors" />
+                            RTL
+                          </span>
+                          <span className="ws-prompt-arrow"><ArrowUpRight className="w-3.5 h-3.5" /></span>
+                        </div>
+                        <button type="button" onClick={(e)=>{e.stopPropagation();setHiddenChips(p=>[...p,origIdx]);}} className="absolute top-2 right-2 p-1 rounded-full text-slate-300 hover:text-slate-600 hover:bg-slate-100/90 dark:hover:bg-slate-700 dark:hover:text-slate-200 opacity-0 group-hover:opacity-100 transition-opacity" title={t.close} aria-label={t.close}>✕</button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>}
+              </div>
+            </div>
+            </div>
+            {/* 输入框 - 有消息时固定在底部 */}
+            {hasSent && (
+            <>
+
+            {/* 已忽略的缺陷 */}
+            {(state.defects||[]).filter(d=>d.ignored).length>0 && (
+              <div className="shrink-0 px-3 pb-1"><div className="max-w-3xl mx-auto">
+                <details className="group">
+                  <summary className="text-xs text-slate-400 cursor-pointer hover:text-slate-600 dark:hover:text-slate-300 py-1">{copy(`已忽略 ${(state.defects||[]).filter(d=>d.ignored).length} 项 ▸`, `${(state.defects||[]).filter(d=>d.ignored).length} ignored ▸`)}</summary>
+                  <div className="mt-1 space-y-1">
+                    {(state.defects||[]).filter(d=>d.ignored).map(d=>(
+                      <div key={d.id} className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 text-xs">
+                        <span className="text-slate-400 line-through flex-1 truncate">{d.title}</span>
+                        <button type="button" disabled={isBusy || Boolean(state.rtlCode)} onClick={()=>ignoreDefect(d.id)} className="text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">↩ {t.undo}</button>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              </div></div>
+            )}
+            <div className="workspace-composer-dock shrink-0 p-3 pb-4"><div className="max-w-3xl mx-auto">
+              {/* 集成输入框 */}
+              <div className="workspace-composer ws-composer-shell">
+                <div className="flex items-center gap-1.5 px-4 py-2 border-b border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/40 rounded-t-[24px]">
+                  <div className="flex-1 text-xs text-slate-500">{pausedResumeAction ? copy('当前任务已暂停，可随时继续', 'Task paused. Resume anytime.') : hasIR && (state.generateLocked ? (hasChecked ? copy('修改后请再次检查当前 IR', 'Run the check again after editing the IR') : copy('先检查当前 IR', 'Check the current IR first')) : !state.rtlCode ? copy('检查通过，可生成 RTL', 'Check passed. You can generate RTL.') : '')}</div>
+                  {pausedResumeAction && <button type="button" onClick={pausedResumeAction} className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-blue-600 text-white hover:bg-blue-700 shadow-sm transition-colors"><Play size={11} fill="currentColor"/><span>{copy('继续运行', 'Continue')}</span></button>}
+                  {hasIR && state.checkStatus === 'failed' && state.checkEventId && <button type="button" onClick={autoFixIR} disabled={isProcessing || state.simRunning} className="text-xs px-2 py-1 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 disabled:opacity-40">{copy('自动修复全部', 'Auto-fix all')}</button>}
+                  {currentStage >= 3 && !state.generateLocked && !state.rtlCode && !isProcessing && languagePicker}
+                  {[
+                    { label:hasChecked ? t.recheck : t.check, ok: hasIR && state.generateLocked, action: runStaticCheck },
+                    { label:t.generateRTL, ok: currentStage >= 3 && !state.generateLocked && !state.rtlCode, action: requestGenerateRTL },
+                    { label:t.generateTB, ok: !directRun && !!state.rtlCode && !state.tbCode, action: generateTB },
+                  ].filter(p=>p.ok).map(p=>(
+                    <button key={p.label} onClick={p.action} disabled={isProcessing || state.simRunning}
+                      className="ws-apple-action-btn">{p.label}</button>
+                  ))}
+                </div>
+                {(importing || importNotice) && <p role={importNotice?.error ? 'alert' : 'status'} className={`workspace-import-notice ${importNotice?.error ? 'is-error' : ''}`}>{importText}</p>}<div className="workspace-composer-body">
+                  <textarea ref={taRef2} value={input} onChange={e=>setInput(e.target.value)} onKeyDown={handleKeyDown} placeholder={t.placeholder} rows={1} disabled={isProcessing || currentStage >= 2} className="workspace-composer-textarea resize-none outline-none bg-transparent text-slate-800 dark:text-slate-100 placeholder:text-slate-400/90 disabled:cursor-not-allowed"/>
+                  <div className="workspace-composer-toolbar">
+                  <button type="button" aria-label={t.importPrompt} title={t.importPrompt} onClick={()=>promptFileRef.current?.click()} disabled={importing || isProcessing || currentStage >= 2} className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 dark:hover:text-slate-200 shrink-0 disabled:opacity-40"><Plus className="w-[18px] h-[18px]"/></button>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {generationMode === 'direct' && input.trim() && !isProcessing && currentStage < 2 && languagePicker}
+                    <ProviderModelPicker lang={lang} onConfigure={onConfigAPI} designFlow disabled={isProcessing || state.simRunning}/>
+                    <GenerationModePicker lang={lang} mode={generationMode} onChange={setGenerationMode} disabled={isProcessing || currentStage >= 2}/>
+                    <span className="hidden sm:block w-px h-4 bg-slate-200/80 dark:bg-slate-700/80 mx-0.5" aria-hidden="true" />
+                    <button type="button" className="workspace-assistant-inline" onClick={()=>setChatOpen(true)} aria-label={t.assistant} aria-expanded={chatOpen}><Sparkles size={13}/><span>{copy('AI 助手', 'AI help')}</span></button>
+                    <button type="button" aria-label={listening ? t.stopVoice : t.voice} onClick={startVoice} className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors ${listening?'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900':'text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 dark:hover:text-slate-200'}`}>{listening ? <span className="mic-wave"><span /><span /><span /><span /><span /></span> : <Mic className="w-4 h-4"/>}</button>
+                    {isBusy ? (
+                      <button type="button" aria-label={copy('暂停运行', 'Pause')} title={copy('暂停运行', 'Pause')} onClick={pauseTask} className="ws-stop-btn"><Square className="w-3.5 h-3.5" fill="currentColor"/></button>
+                    ) : (
+                      <button type="button" aria-label={t.send} onClick={handleSend} disabled={!input.trim() || importing || isProcessing || currentStage >= 2} className="ws-send-btn"><Send className="w-4 h-4 -translate-x-[0.5px] translate-y-[0.5px]"/></button>
+                    )}
+                  </div>
+                  </div>
+                </div>
+              </div>
+            </div></div>
+            </>
+            )}
+          </div>
+
+          {/* IR Panel — 四维度可编辑表格 */}
+          <div id="workspace-ir-panel" className={`workspace-ir-panel ${showIRPanel ? 'is-open' : ''}`} inert={!showIRPanel} aria-hidden={!showIRPanel}>
+          <div className="workspace-ir-panel-content ws-ir-surface min-h-0 flex flex-col">
+            <div className="ws-ir-header shrink-0">
+              <div className="flex items-center gap-2">
+                <span className="w-1.5 h-1.5 rounded-full bg-blue-500/80" />
+                <span className="text-[12px] font-semibold tracking-tight text-slate-800 dark:text-slate-100">Hardware IR</span>
+              </div>
+              <div className="flex items-center gap-1">
+                <CopyButton lang={lang} getText={()=>JSON.stringify(frontendToBackendIR(state),null,2)} className="ws-ir-action-btn" title={copy('复制 Hardware IR', 'Copy Hardware IR')} iconClassName="w-3.5 h-3.5"><span>{t.copy}</span></CopyButton>
+                <button type="button" onClick={exportIR} disabled={!hasIR} className="ws-ir-action-btn" aria-label={copy('导出 Hardware IR JSON', 'Export Hardware IR JSON')}><Download size={13}/><span>{copy('导出', 'Export')}</span></button>
+              </div>
+            </div>
+            <div ref={irPanelRef} className="flex-1 overflow-y-auto p-3 space-y-2.5">
+              <ModuleNameEditor lang={lang} />
+              {/* ① 接口定义 */}
+              {exportError && <p role="alert" className="text-xs text-red-600 px-2 py-1">{localizeWorkspaceStatus(exportError, lang)}</p>}
+              <DimSection icon={<Cable className="w-3.5 h-3.5 text-blue-600 dark:text-sky-400" />} iconBg="bg-blue-500/10" target="interface_def" title={copy('接口定义 · Interface', 'Interface')}
+                columns={copy(['信号名','位宽','方向','符号类型','CDC/跨时钟域'], ['Signal', 'Width', 'Direction', 'Signedness', 'CDC'])} data={state.interfaceDefs}
+                getValues={r=>[r.signalName,r.bitWidth,r.direction,r.signed,r.cdc]}
+                getFields={r=>({signalName:r.signalName,bitWidth:r.bitWidth,direction:r.direction,signed:r.signed,cdc:r.cdc})}
+                emptyHint={copy('暂无接口定义', 'No interface definitions')} tooltip={copy('这个模块有哪些输入/输出信号、每个信号多少位、方向是什么', 'Module inputs and outputs, their widths, and their directions')} />
+              <FSMDetails lang={lang} />
+              {!(state.fsmDetails?.fsm_states?.length || state.fsmDetails?.fsm_transitions?.length) && <DimSection icon={<Clock className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />} iconBg="bg-emerald-500/10" target="timing_fsm_legacy" title={copy('时序与状态迁移 · Timing & FSM', 'Timing & FSM')}
+                columns={copy(['流水线级数','状态转移','转移条件'], ['Pipeline stages', 'Transition', 'Condition'])} data={state.timingFSM}
+                getValues={r=>[r.pipelineStages,r.stateTransition,r.condition]}
+                getFields={r=>({pipelineStages:r.pipelineStages,stateTransition:r.stateTransition,condition:r.condition})}
+                emptyHint={copy('无需状态机', 'No FSM needed')} tooltip={copy('有没有状态？在不同状态之间怎么切换？', 'States and the conditions for switching between them')} />}
+              <DimSection icon={<ArrowLeftRight className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />} iconBg="bg-amber-500/10" target="control_data_flow" title={copy('控制与数据流 · Control & Data', 'Control & Data Flow')}
+                columns={copy(['触发源','逻辑表达式','数据通路'], ['Trigger', 'Expression', 'Data path'])} data={state.controlDataFlow}
+                getValues={r=>r.id.startsWith('ts-')?[r.signalName,r.logicExpr,r.triggerCondition]:[r.name,r.expression,r.description]}
+                getFields={r=>r.id.startsWith('ts-')?{signalName:r.signalName,logicExpr:r.logicExpr,triggerCondition:r.triggerCondition}:{name:r.name,expression:r.expression,description:r.description}}
+                emptyHint={t.empty} tooltip={copy('每个输出信号是怎么算出来的？由什么触发？', 'How each output is calculated and what triggers it')} />
+              <DimSection icon={<Shield className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />} iconBg="bg-rose-500/10" target="constraints" title={copy('边界约束 · Constraints', 'Constraints')}
+                columns={copy(['溢出处理','复位初值','极限情况'], ['Overflow', 'Reset value', 'Edge cases'])} data={state.constraints}
+                getValues={r=>[r.overflowHandling,r.resetValue,r.edgeCase]}
+                getFields={r=>({overflowHandling:r.overflowHandling,resetValue:r.resetValue,edgeCase:r.edgeCase})}
+                emptyHint={copy('暂无约束', 'No constraints')} tooltip={copy('超出最大值怎么办？复位后初始值是什么？', 'Overflow behavior and the initial value after reset')} />
+              {/* Notes */}
+              <div className="ws-ir-card">
+                <div className="ws-ir-card-header">
+                  <span className="ws-ir-icon-badge bg-violet-500/10"><StickyNote className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" /></span>
+                  <span className="text-[12px] font-semibold tracking-tight text-slate-800 dark:text-slate-100">{copy('通用注释 · Notes', 'Notes')}</span>
+                </div>
+                <textarea data-ir-target="notes" value={state.notes||''} onChange={e=>setNotes(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-xs leading-relaxed resize-none outline-none bg-transparent text-slate-700 dark:text-slate-200 placeholder:text-slate-400/80" rows={3} placeholder={copy('添加通用设计注释…', 'Add general design notes…')} />
+              </div>
+              {/* 异常逻辑 */}
+              <div className="ws-ir-card">
+                <div className="ws-ir-card-header">
+                  <span className="ws-ir-icon-badge bg-amber-500/10"><AlertCircle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" /></span>
+                  <span className="text-[12px] font-semibold tracking-tight text-slate-800 dark:text-slate-100">{copy('异常备选逻辑 · Exception Logic', 'Exception Logic')}</span>
+                </div>
+                <textarea data-ir-target="exception_logic" value={state.exceptionLogic||''} onChange={e=>setExceptionLogic(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-xs leading-relaxed resize-none outline-none bg-transparent text-rose-600 dark:text-rose-400 placeholder:text-slate-400/80" rows={3} placeholder={copy('添加异常备选逻辑…', 'Add fallback exception logic…')} />
+              </div>
+            </div>
+          </div>
+          </div>
+        </main>
+      </div>
+<input ref={promptFileRef} type="file" accept=".txt,text/plain" hidden onChange={importPrompt} aria-label={copy('提示词文件', 'Prompt file')} />
+      {saveResults.export && (
+        <div
+          role={saveResults.export.status === 'error' ? 'alert' : 'status'}
+          className={`ws-export-toast ${saveResults.export.status === 'success' ? 'is-success' : saveResults.export.status === 'error' ? 'is-error' : ''}`}
+        >
+          <span className="ws-export-toast-icon">
+            {saveResults.export.status === 'success'
+              ? <CheckCircle2 size={15} />
+              : saveResults.export.status === 'error'
+                ? <AlertCircle size={15} />
+                : <Loader2 size={15} className="animate-spin" />}
+          </span>
+          <span className="ws-export-toast-text">{workspaceSaveText(saveResults.export, lang)}</span>
+          {saveResults.export.status === 'error' && (
+            <button
+              type="button"
+              className="ws-export-toast-retry"
+              onClick={() => void persist('export', saveResults.export.destination, saveResults.export.bundle, true)}
+            >
+              {copy('重试保存', 'Retry save')}
+            </button>
+          )}
+          <button
+            type="button"
+            className="ws-export-toast-close"
+            aria-label={copy('关闭提示', 'Dismiss notification')}
+            onClick={() => setSaveResults(previous => ({ ...previous, export: null }))}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+      {deleteTarget && <GlassModal lang={lang} title={copy('删除对话', 'Delete conversation')} description={copy('此操作仅从侧边栏移除该对话记录，不会删除本地磁盘文件。', 'This only removes the conversation from the sidebar. Files on disk will be kept.')} onClose={() => setDeleteTarget(null)}>
+        {close => <>
+          <div className="glass-modal-content">
+            <div className="glass-confirm-card">
+              <span className="glass-confirm-icon"><Trash2 size={17} /></span>
+              <div className="glass-confirm-body">
+                <div className="glass-confirm-title">{sessionConversationTitle(deleteTarget, lang)}</div>
+                <div className="glass-confirm-meta">
+                  {deleteTarget.project
+                    ? copy(`所属项目：${deleteTarget.project.name}`, `Project: ${deleteTarget.project.name}`)
+                    : copy('临时对话', 'Temporary conversation')}
+                </div>
+              </div>
+            </div>
+          </div>
+          <footer className="model-config-footer glass-modal-footer-split">
+            <p className="glass-export-footer-note"><Shield size={13} /><span>{copy('磁盘文件会保留', 'Files on disk are kept')}</span></p>
+            <div className="model-config-actions">
+              <button type="button" className="model-config-cancel" disabled={projectActionBusy} onClick={close}>{t.cancel}</button>
+              <button type="button" className="glass-modal-danger" disabled={projectActionBusy} onClick={async () => { setProjectActionBusy(true); try { if (await removeProject(deleteTarget)) close(); } finally { setProjectActionBusy(false); } }}>
+                {projectActionBusy && <Loader2 size={13.5} className="animate-spin" />}
+                <span>{projectActionBusy ? copy('正在删除…', 'Deleting…') : copy('确认删除', 'Delete')}</span>
+              </button>
+            </div>
+          </footer>
+        </>}
+      </GlassModal>}
+      {deleteFolderTarget && <GlassModal lang={lang} title={copy('删除项目', 'Delete project')} description={copy('将从侧边栏移除该项目及旗下全部对话记录，磁盘文件夹与代码会保留。', 'This removes the project and its conversations from the sidebar. Project files on disk will be kept.')} onClose={() => setDeleteFolderTarget(null)}>
+        {close => <>
+          <div className="glass-modal-content">
+            <div className="glass-confirm-card">
+              <span className="glass-confirm-icon"><Trash2 size={17} /></span>
+              <div className="glass-confirm-body">
+                <div className="glass-confirm-title">{deleteFolderTarget.name}</div>
+                <div className="glass-confirm-meta">
+                  {copy(`将同时移除 ${deleteFolderTarget.sessions.length} 个对话记录`, `Will remove ${deleteFolderTarget.sessions.length} conversation(s) from sidebar`)}
+                </div>
+              </div>
+            </div>
+          </div>
+          <footer className="model-config-footer glass-modal-footer-split">
+            <p className="glass-export-footer-note"><Shield size={13} /><span>{copy('磁盘文件夹会保留', 'Folder on disk is kept')}</span></p>
+            <div className="model-config-actions">
+              <button type="button" className="model-config-cancel" disabled={projectActionBusy} onClick={close}>{t.cancel}</button>
+              <button type="button" className="glass-modal-danger" disabled={projectActionBusy} onClick={async () => { setProjectActionBusy(true); try { if (await removeFolderGroup(deleteFolderTarget)) close(); } finally { setProjectActionBusy(false); } }}>
+                {projectActionBusy && <Loader2 size={13.5} className="animate-spin" />}
+                <span>{projectActionBusy ? copy('正在删除…', 'Deleting…') : copy('确认删除', 'Delete')}</span>
+              </button>
+            </div>
+          </footer>
+        </>}
+      </GlassModal>}
+      {renameTarget && <GlassModal lang={lang} title={copy('重命名对话', 'Rename conversation')} description={copy('设置此对话在侧边栏中的显示名称。', 'Set the display name for this conversation in the sidebar.')} onClose={() => setRenameTarget(null)}>
+        {close => <form onSubmit={async event => { event.preventDefault(); if (!conversationName.trim() || projectActionBusy) return; setProjectActionBusy(true); try { if (await updateSessions(sessions.map(row => row.sessionId === renameTarget.sessionId ? { ...row, customName: conversationName.trim(), name: conversationName.trim() } : row))) close(); } finally { setProjectActionBusy(false); } }}><div className="glass-modal-content"><div className="model-config-field"><label htmlFor="conversation-name">{copy('对话名称', 'Conversation name')}</label><input id="conversation-name" value={conversationName} onChange={event => setConversationName(event.target.value)} maxLength={120} required /></div></div><footer className="model-config-footer"><div className="model-config-actions"><button type="button" className="model-config-cancel" disabled={projectActionBusy} onClick={close}>{t.cancel}</button><button type="submit" className="model-config-save" disabled={!conversationName.trim() || projectActionBusy}>{copy('保存名称', 'Save name')}</button></div></footer></form>}
+      </GlassModal>}
+      {showProjectModal&&<ProjectModal lang={lang} onClose={()=>{setShowProjectModal(false); setExportIntent(null);}} onCreate={handleCreateProject} onTemporary={startTemporary}/>}
+      {warningConfirmOpen && <GlassModal
+        lang={lang}
+        title={copy(`仍有 ${remainingWarnings.length} 个未忽略的警告`, `${remainingWarnings.length} warnings remaining`)}
+        description={copy('生成 RTL 前建议处理或忽略全部剩余警告。是否忽略这些警告并立即生成 RTL？', 'All remaining warnings should be handled or ignored before generating RTL. Ignore them and proceed?')}
+        onClose={() => setWarningConfirmOpen(false)}>
+        {close => <>
+          <div className="glass-modal-content">
+            <ul className="max-h-44 overflow-y-auto space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
+              {remainingWarnings.map(w => (
+                <li key={w.id} className="flex items-start gap-2 px-3 py-2 rounded-xl bg-amber-500/5 border border-amber-500/20">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
+                  <span className="leading-relaxed">{w.title}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <footer className="model-config-footer">
+            <div className="model-config-actions">
+              <button type="button" className="model-config-cancel" onClick={close}>{copy('取消，先去处理', 'Cancel')}</button>
+              <button type="button" className="model-config-save" onClick={confirmIgnoreAndGenerateRTL}>{copy('忽略全部并生成 RTL', 'Ignore all & generate RTL')}</button>
+            </div>
+          </footer>
+        </>}
+      </GlassModal>}
+      {exportChoice && <GlassModal lang={lang} title={copy('保存设计内容', 'Save design')} description={copy('当前为临时会话或尚未授权项目文件夹，请选择保存方式。', 'This session has no authorized project folder. Choose where to save.')} onClose={() => { if (exportSaving) return; setExportChoice(false); setExportIntent(null); setExportError(''); }}>
+        {close => <>
+          <div className="glass-modal-content" style={{ gap: '14px' }}>
+            <div className="glass-export-section">
+              <div className="glass-export-label">{copy('后端默认目录', 'Backend default location')}</div>
+              <button
+                type="button"
+                className="glass-export-card is-primary"
+                disabled={!storageConfig || exportSaving}
+                aria-label={copy('继续后端默认保存', 'Save to backend default')}
+                onClick={async () => {
+                  if (exportSaving) return;
+                  const intent = exportIntent;
+                  setExportSaving(true);
+                  setExportError('');
+                  try {
+                    const ok = await persist('export', { config: storageConfig }, intent);
+                    if (ok) {
+                      setExportIntent(null);
+                      setExportChoice(false);
+                    } else {
+                      setExportError(copy('保存到后端默认目录失败，请重试或选择本地文件夹。', 'Failed to save to backend default. Retry or choose a local folder.'));
+                    }
+                  } finally {
+                    setExportSaving(false);
+                  }
+                }}
+              >
+                <span className="glass-export-icon">{exportSaving ? <Loader2 size={17} className="animate-spin" /> : <HardDrive size={17} />}</span>
+                <span className="glass-export-body">
+                  <span className="glass-export-title-row">
+                    <span className="glass-export-title">{exportSaving ? copy('正在保存到后端默认目录…', 'Saving to backend default…') : copy('继续后端默认保存', 'Save to backend default')}</span>
+                    <span className="glass-export-badge">{exportSaving ? copy('保存中', 'Saving') : storageConfig ? copy('快捷', 'Quick') : copy('不可用', 'Unavailable')}</span>
+                  </span>
+                  <span className="glass-export-path">{storageConfig?.root || localizeWorkspaceStatus(storageError, lang) || copy('默认目录不可用', 'Default location unavailable')}</span>
+                </span>
+                {exportSaving ? <Loader2 size={16} className="glass-export-arrow animate-spin" /> : <ArrowRight size={16} className="glass-export-arrow" />}
+              </button>
+            </div>
+            <div className="glass-export-section">
+              <div className="glass-export-label">{copy('浏览器本地文件夹（与后端目录相互独立）', 'Browser local folder (separate from backend)')}</div>
+              <button
+                type="button"
+                className="glass-export-card"
+                disabled={exportSaving}
+                aria-label={copy('选择文件夹并保存', 'Choose folder and save')}
+                onClick={chooseExportFolder}
+              >
+                <span className="glass-export-icon"><FolderOpen size={17} /></span>
+                <span className="glass-export-body">
+                  <span className="glass-export-title">{copy('选择文件夹并保存', 'Choose folder and save')}</span>
+                  <span className="glass-export-desc">{copy('选择已有本地文件夹并立即导出', 'Pick an existing local folder and export now')}</span>
+                </span>
+                <ChevronRight size={16} className="glass-export-arrow" />
+              </button>
+              <button
+                type="button"
+                className="glass-export-card"
+                disabled={exportSaving}
+                aria-label={copy('创建项目并保存', 'Create project and save')}
+                onClick={() => { setExportChoice(false); setShowProjectModal(true); }}
+              >
+                <span className="glass-export-icon"><FolderPlus size={17} /></span>
+                <span className="glass-export-body">
+                  <span className="glass-export-title">{copy('创建项目并保存', 'Create project and save')}</span>
+                  <span className="glass-export-desc">{copy('新建标准项目目录结构后再保存', 'Create a new project folder structure and save')}</span>
+                </span>
+                <ChevronRight size={16} className="glass-export-arrow" />
+              </button>
+            </div>
+            {exportError && <p role="alert" className="model-config-error">{localizeWorkspaceStatus(exportError, lang)}</p>}
+          </div>
+          <footer className="model-config-footer glass-modal-footer-split">
+            <p className="glass-export-footer-note"><Info size={13} /><span>{copy('取消将不会导出文件', 'Cancel to skip exporting')}</span></p>
+            <div className="model-config-actions">
+              <button type="button" className="model-config-cancel" disabled={exportSaving} onClick={close}>{t.cancel}</button>
+            </div>
+          </footer>
+        </>}
+      </GlassModal>}
+      {searchOpen && <ProjectSearchModal lang={lang} projects={projects} query={projectSearch} onQueryChange={setProjectSearch}
+        onClose={()=>setSearchOpen(false)} onSelect={selectProject} />}
+      {/* AI Chat 面板 */}
+      <AIChatPanel lang={lang} key={sessionId} open={chatOpen} onClose={()=>setChatOpen(false)} onConfigure={onConfigAPI} />
+    </div>
+  );
+}
+

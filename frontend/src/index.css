@@ -1,3 +1,7 @@
+@keyframes copy-draw-check { from { stroke-dashoffset: 24; } to { stroke-dashoffset: 0; } }
+.copy-draw-check { display: inline-block; vertical-align: middle; stroke-dasharray: 24; stroke-dashoffset: 0; animation: copy-draw-check 450ms ease-out both; }
+@media (prefers-reduced-motion: reduce) { .copy-draw-check { animation: none; stroke-dashoffset: 0; } }
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -7,67 +11,66 @@
    ================================================================ */
 
 :root {
-  --nexus-950: #f4f4f5;
-  --nexus-900: #fafafa;
-  --nexus-800: #ffffff;
-  --nexus-700: #e4e4e7;
-  --nexus-600: #a1a1aa;
-  --nexus-500: #71717a;
-  --nexus-400: #52525b;
-  --nexus-300: #3f3f46;
-  --nexus-200: #27272a;
-  --nexus-100: #18181b;
+  --nexus-950: #F5F5F7;
+  --nexus-900: #EFEFF4;
+  --nexus-800: #FFFFFF;
+  --nexus-700: #E5E5EA;
+  --nexus-600: #AEAEB2;
+  --nexus-500: #6E6E73;
+  --nexus-400: #48484A;
+  --nexus-300: #3A3A3C;
+  --nexus-200: #1D1D1F;
+  --nexus-100: #1D1D1F;
 
-  --accent-blue:    #2563eb;
-  --accent-cyan:    #0891b2;
-  --accent-green:   #16a34a;
-  --accent-yellow:  #ca8a04;
-  --accent-red:     #dc2626;
-  --accent-purple:  #7c3aed;
+  --accent-blue:    #007AFF;
+  --accent-cyan:    #32ADE6;
+  --accent-green:   #34C759;
+  --accent-yellow:  #FF9F0A;
+  --accent-red:     #FF3B30;
+  --accent-purple:  #AF52DE;
 
-  --glass-bg: rgba(255,255,255,0.75);
-  --glass-border: rgba(0,0,0,0.06);
-  --glass-shadow: 0 8px 32px rgba(0,0,0,0.04);
-  --scrollbar-thumb: #d4d4d8;
-  --scrollbar-thumb-hover: #a1a1aa;
+  --glass-bg: rgba(255, 255, 255, 0.78);
+  --glass-border: rgba(0, 0, 0, 0.08);
+  --glass-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+  --scrollbar-thumb: rgba(60, 60, 67, 0.22);
+  --scrollbar-thumb-hover: rgba(60, 60, 67, 0.38);
 
-  /* 极光 — 大幅加饱和度和透明度 */
-  --aurora-1: #38bdf8;
-  --aurora-2: #c084fc;
-  --aurora-3: #22d3ee;
+  --aurora-1: #007AFF;
+  --aurora-2: #5856D6;
+  --aurora-3: #32ADE6;
 
-  transition: background-color 0.5s, color 0.5s;
+  transition: background-color 0.35s, color 0.35s;
 }
 
 .dark {
-  --nexus-950: #020617;
-  --nexus-900: #09090b;
-  --nexus-800: #18181b;
-  --nexus-700: #27272a;
-  --nexus-600: #52525b;
-  --nexus-500: #71717a;
-  --nexus-400: #a1a1aa;
-  --nexus-300: #d4d4d8;
-  --nexus-200: #e4e4e7;
-  --nexus-100: #f4f4f5;
+  --nexus-950: #121214;
+  --nexus-900: #1C1C1E;
+  --nexus-800: #242426;
+  --nexus-700: #38383A;
+  --nexus-600: #636366;
+  --nexus-500: #8E8E93;
+  --nexus-400: #AEAEB2;
+  --nexus-300: #D1D1D6;
+  --nexus-200: #F2F2F7;
+  --nexus-100: #FFFFFF;
 
-  --accent-blue:    #38bdf8;
-  --accent-cyan:    #22d3ee;
-  --accent-green:   #4ade80;
-  --accent-yellow:  #facc15;
-  --accent-red:     #f87171;
-  --accent-purple:  #c084fc;
+  --accent-blue:    #0A84FF;
+  --accent-cyan:    #64D2FF;
+  --accent-green:   #30D158;
+  --accent-yellow:  #FFD60A;
+  --accent-red:     #FF453A;
+  --accent-purple:  #BF5AF2;
 
-  --glass-bg: rgba(15,23,42,0.8);
-  --glass-border: rgba(255,255,255,0.06);
-  --glass-shadow: 0 8px 32px rgba(0,0,0,0.3);
-  --scrollbar-thumb: #334155;
-  --scrollbar-thumb-hover: #475569;
+  --glass-bg: rgba(28, 28, 30, 0.78);
+  --glass-border: rgba(255, 255, 255, 0.1);
+  --glass-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+  --scrollbar-thumb: rgba(235, 235, 245, 0.2);
+  --scrollbar-thumb-hover: rgba(235, 235, 245, 0.34);
 
   /* 极光光斑颜色 (夜间 — 深邃暗彩) */
-  --aurora-1: #1d4ed8;
-  --aurora-2: #6b21a8;
-  --aurora-3: #0e7490;
+  --aurora-1: #0A84FF;
+  --aurora-2: #5E5CE6;
+  --aurora-3: #30B0C7;
 }
 
 /* ================================================================
@@ -84,7 +87,10 @@
   *::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-thumb-hover); }
 
   body {
-    @apply bg-nexus-950 text-nexus-400 font-sans antialiased;
+    @apply bg-nexus-950 text-nexus-400 antialiased;
+    font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     margin: 0; min-height: 100vh;
   }
 
@@ -144,6 +150,21 @@
   100% { transform: translateX(-400px) translateY(500px) rotate(-30deg); opacity: 0; }
 }
 
+@keyframes wiggle {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-8deg); }
+  75% { transform: rotate(8deg); }
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.animate-wiggle {
+  animation: wiggle 0.4s ease-in-out infinite;
+}
+
 /* ================================================================
    组件级样式
    ================================================================ */
@@ -159,11 +180,9 @@ tr:hover {
   background-color: color-mix(in srgb, var(--accent-blue) 6%, transparent);
 }
 
-/* 毛玻璃面板 — 增强版 */
+/* 毛玻璃面板 — 极简专业版 */
 .glass-panel {
   background: var(--glass-bg);
-  backdrop-filter: blur(24px) saturate(1.2);
-  -webkit-backdrop-filter: blur(24px) saturate(1.2);
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow);
 }
@@ -192,7 +211,15 @@ tr:hover {
 
 /* 按钮通用过渡 */
 button {
-  transition: all 0.2s ease;
+  transition: all 0.15s ease-out;
+}
+
+/* 水波纹动画 */
+@keyframes rippleEffect {
+  to {
+    transform: scale(4);
+    opacity: 0;
+  }
 }
 
 /* 输入框过渡 */
@@ -201,11 +228,33 @@ input, textarea, select {
 }
 
 /* ================================================================
-   主题切换全局过渡 (颜色 + 背景)
+   主题切换全局过渡 (轻量响应，不拖慢微交互)
    ================================================================ */
 html {
-  transition: color 0.5s ease;
+  transition: color 0.25s ease, background-color 0.25s ease;
 }
-html *, html *::before, html *::after {
-  transition: background-color 0.5s ease, border-color 0.4s ease, color 0.3s ease, box-shadow 0.4s ease;
-}
+
+/* ================================================================
+   Markdown 文档样式 (GitHub-like)
+   ================================================================ */
+.markdown-body { font-size: 16px; line-height: 1.8; color: #1a1a1a; }
+.markdown-body h1 { font-size: 2em; font-weight: 700; margin: 0 0 16px; padding-bottom: 8px; border-bottom: 1px solid #e5e5e5; }
+.markdown-body h2 { font-size: 1.5em; font-weight: 600; margin: 32px 0 12px; padding-bottom: 6px; border-bottom: 1px solid #eee; }
+.markdown-body h3 { font-size: 1.25em; font-weight: 600; margin: 24px 0 8px; }
+.markdown-body p { margin: 0 0 16px; }
+.markdown-body img { max-width: 100%; border-radius: 8px; margin: 16px auto; display: block; }
+.markdown-body code { background: #f5f5f5; padding: 2px 6px; border-radius: 4px; font-size: 0.9em; font-family: 'JetBrains Mono', monospace; }
+.markdown-body pre { background: #1e1e1e; color: #d4d4d4; padding: 20px; border-radius: 8px; overflow-x: auto; margin: 16px 0; }
+.markdown-body pre code { background: none; padding: 0; font-size: 14px; }
+.markdown-body table { width: 100%; border-collapse: collapse; margin: 16px 0; }
+.markdown-body th, .markdown-body td { border: 1px solid #ddd; padding: 10px 14px; text-align: left; }
+.markdown-body th { background: #f6f8fa; font-weight: 600; }
+.markdown-body tr:nth-child(even) { background: #fafafa; }
+.markdown-body blockquote { border-left: 4px solid #0969da; padding: 8px 16px; margin: 16px 0; color: #555; background: #f6f8fa; border-radius: 0 4px 4px 0; }
+.markdown-body a { color: #0969da; text-decoration: none; }
+.markdown-body a:hover { text-decoration: underline; }
+.markdown-body hr { border: none; border-top: 2px solid #e5e5e5; margin: 32px 0; }
+.markdown-body ul, .markdown-body ol { padding-left: 24px; margin: 0 0 16px; }
+.markdown-body li { margin: 4px 0; }
+.markdown-body em { color: #666; }
+.markdown-body strong { color: #111; }

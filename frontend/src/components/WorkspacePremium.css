@@ -1,0 +1,1102 @@
+/* ================================================================
+   NexusRTL Workspace — Apple / Google Flagship Aesthetic & Motion
+   ================================================================ */
+
+:root {
+  --ws-ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+  --ws-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ws-surface-glass: rgba(255, 255, 255, 0.78);
+  --ws-surface-card: rgba(255, 255, 255, 0.86);
+  --ws-surface-card-hover: rgba(255, 255, 255, 0.98);
+  --ws-border-hairline: rgba(15, 23, 42, 0.08);
+  --ws-border-hover: rgba(37, 99, 235, 0.24);
+  --ws-composer-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.03),
+    0 6px 20px -4px rgba(15, 23, 42, 0.05),
+    0 20px 44px -12px rgba(15, 23, 42, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --ws-composer-shadow-focus:
+    0 0 0 1px rgba(37, 99, 235, 0.28),
+    0 0 0 5px rgba(37, 99, 235, 0.07),
+    0 14px 36px -8px rgba(37, 99, 235, 0.12),
+    0 24px 52px -16px rgba(15, 23, 42, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --ws-card-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.03),
+    0 4px 12px -4px rgba(15, 23, 42, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --ws-card-shadow-hover:
+    0 4px 10px -2px rgba(15, 23, 42, 0.05),
+    0 16px 32px -8px rgba(37, 99, 235, 0.10),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+.dark {
+  --ws-surface-glass: rgba(15, 23, 42, 0.72);
+  --ws-surface-card: rgba(24, 24, 27, 0.72);
+  --ws-surface-card-hover: rgba(30, 32, 38, 0.92);
+  --ws-border-hairline: rgba(255, 255, 255, 0.08);
+  --ws-border-hover: rgba(56, 189, 248, 0.32);
+  --ws-composer-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.35),
+    0 10px 28px -6px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --ws-composer-shadow-focus:
+    0 0 0 1px rgba(56, 189, 248, 0.38),
+    0 0 0 5px rgba(56, 189, 248, 0.09),
+    0 18px 42px -10px rgba(0, 0, 0, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --ws-card-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.25),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --ws-card-shadow-hover:
+    0 8px 24px -6px rgba(0, 0, 0, 0.55),
+    0 0 0 1px rgba(56, 189, 248, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.09);
+}
+
+/* ── Atmospheric Canvas (Apple Intelligence / Google Gemini subtle wash) ── */
+.ws-welcome-stage {
+  position: relative;
+  isolation: isolate;
+}
+
+.ws-welcome-ambient {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.ws-welcome-ambient::before,
+.ws-welcome-ambient::after {
+  content: '';
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(72px);
+  opacity: 0.52;
+  will-change: transform, opacity;
+}
+
+.ws-welcome-ambient::before {
+  width: 520px;
+  height: 320px;
+  top: 12%;
+  left: 50%;
+  transform: translateX(-58%);
+  background: radial-gradient(circle, rgba(59, 130, 246, 0.14) 0%, rgba(99, 102, 241, 0.06) 52%, transparent 74%);
+  animation: ws-ambient-drift-a 14s ease-in-out infinite alternate;
+}
+
+.ws-welcome-ambient::after {
+  width: 460px;
+  height: 300px;
+  top: 22%;
+  left: 50%;
+  transform: translateX(-32%);
+  background: radial-gradient(circle, rgba(14, 165, 233, 0.12) 0%, rgba(168, 85, 247, 0.05) 55%, transparent 74%);
+  animation: ws-ambient-drift-b 16s ease-in-out infinite alternate;
+}
+
+.dark .ws-welcome-ambient::before {
+  opacity: 0.38;
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.18) 0%, rgba(99, 102, 241, 0.09) 52%, transparent 74%);
+}
+
+.dark .ws-welcome-ambient::after {
+  opacity: 0.34;
+  background: radial-gradient(circle, rgba(129, 140, 248, 0.16) 0%, rgba(192, 132, 252, 0.07) 55%, transparent 74%);
+}
+
+/* ── Top Header Bar & Pipeline Stepper (Apple macOS Liquid Glass Segmented Pill) ── */
+.ws-topbar {
+  position: relative;
+  z-index: 10;
+  background: rgba(245, 245, 247, 0.76);
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  border-bottom: 0.5px solid rgba(0, 0, 0, 0.08);
+  box-shadow: 0 8px 22px -18px rgba(0, 0, 0, 0.18);
+}
+.dark .ws-topbar {
+  background: rgba(18, 18, 20, 0.76);
+  border-bottom-color: rgba(255, 255, 255, 0.09);
+  box-shadow: 0 10px 26px -14px rgba(0, 0, 0, 0.6);
+}
+
+.ws-stage-track {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9999px;
+  background: rgba(118, 118, 128, 0.12);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+.dark .ws-stage-track {
+  background: rgba(118, 118, 128, 0.24);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.ws-stage-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4.5px 12px;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: -0.012em;
+  color: var(--nexus-500);
+  transition: background-color 240ms var(--ws-ease-out-expo), color 240ms var(--ws-ease-out-expo), box-shadow 240ms var(--ws-ease-out-expo);
+}
+
+.ws-stage-pill.is-active {
+  background: #ffffff;
+  color: #1d1d1f;
+  font-weight: 600;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 1px 3px rgba(0, 0, 0, 0.10),
+    0 0 0 0.5px rgba(0, 0, 0, 0.06);
+}
+.dark .ws-stage-pill.is-active {
+  background: #2c2c2e;
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 2px 6px rgba(0, 0, 0, 0.4),
+    0 0 0 0.5px rgba(255, 255, 255, 0.1);
+}
+
+.ws-apple-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 13px;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  background: linear-gradient(180deg, #1b88ff 0%, #007aff 100%);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 2px 8px rgba(0, 122, 255, 0.28);
+  transition: filter 160ms ease, transform 160ms var(--ws-ease-spring), box-shadow 180ms ease;
+}
+.dark .ws-apple-action-btn {
+  background: linear-gradient(180deg, #2190ff 0%, #0a84ff 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 2px 10px rgba(10, 132, 255, 0.36);
+}
+.ws-apple-action-btn:hover:not(:disabled) {
+  filter: brightness(1.06);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    0 4px 14px rgba(0, 122, 255, 0.36);
+}
+.ws-apple-action-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+.ws-apple-action-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.ws-stage-dot {
+  position: relative;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: #cbd5e1;
+  transition: background-color 240ms var(--ws-ease-out-expo), transform 240ms var(--ws-ease-spring);
+}
+
+.dark .ws-stage-dot {
+  background: #3f3f46;
+}
+
+.ws-stage-pill.is-active .ws-stage-dot {
+  background: var(--accent-blue);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-blue) 18%, transparent);
+}
+
+.ws-stage-pill.is-done .ws-stage-dot {
+  background: var(--accent-green);
+}
+
+/* ── Hero Emblem & Typography ── */
+.ws-hero-emblem {
+  position: relative;
+  width: 52px;
+  height: 52px;
+  margin: 0 auto 20px;
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
+  border: 1px solid rgba(15, 23, 42, 0.07);
+  box-shadow:
+    0 2px 4px rgba(15, 23, 42, 0.04),
+    0 12px 28px -6px rgba(37, 99, 235, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  animation: ws-hero-emblem-in 680ms var(--ws-ease-out-expo) both;
+}
+
+.dark .ws-hero-emblem {
+  background: linear-gradient(180deg, rgba(39, 39, 42, 0.9) 0%, rgba(24, 24, 27, 0.9) 100%);
+  border-color: rgba(255, 255, 255, 0.1);
+  box-shadow:
+    0 4px 14px rgba(0, 0, 0, 0.45),
+    0 12px 30px -6px rgba(56, 189, 248, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.ws-hero-emblem::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 21px;
+  background: radial-gradient(circle, rgba(37, 99, 235, 0.16), transparent 68%);
+  z-index: -1;
+  animation: ws-emblem-breathe 4.2s ease-in-out infinite;
+}
+
+.dark .ws-hero-emblem::after {
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.24), transparent 68%);
+}
+
+.ws-hero-title {
+  font-size: clamp(1.625rem, 2.4vw, 2rem);
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  line-height: 1.22;
+  background: linear-gradient(180deg, #0f172a 0%, #334155 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: ws-reveal-up 620ms var(--ws-ease-out-expo) 70ms both;
+}
+
+.dark .ws-hero-title {
+  background: linear-gradient(180deg, #ffffff 0%, #cbd5e1 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.ws-hero-subtitle {
+  margin-top: 8px;
+  font-size: 14px;
+  letter-spacing: -0.01em;
+  color: var(--nexus-500);
+  animation: ws-reveal-up 620ms var(--ws-ease-out-expo) 130ms both;
+}
+
+/* ── Flagship Floating Composer (Apple Liquid Glass Island) ── */
+.ws-composer-shell {
+  border-radius: 26px;
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(28px) saturate(190%);
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
+  border: 0.5px solid rgba(0, 0, 0, 0.09);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 2px 6px rgba(0, 0, 0, 0.04),
+    0 14px 36px -10px rgba(0, 0, 0, 0.10);
+  transition:
+    transform 260ms var(--ws-ease-out-expo),
+    box-shadow 280ms var(--ws-ease-out-expo),
+    border-color 240ms var(--ws-ease-out-expo),
+    background-color 240ms var(--ws-ease-out-expo);
+}
+.dark .ws-composer-shell {
+  background: rgba(34, 34, 38, 0.84);
+  border-color: rgba(255, 255, 255, 0.11);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 14px 40px -10px rgba(0, 0, 0, 0.65);
+}
+
+.ws-composer-shell:hover {
+  border-color: rgba(0, 0, 0, 0.14);
+}
+
+.dark .ws-composer-shell:hover {
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.ws-composer-shell:focus-within {
+  background: rgba(255, 255, 255, 0.96);
+  border-color: rgba(0, 122, 255, 0.42);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 0 0 4px rgba(0, 122, 255, 0.12),
+    0 16px 40px -10px rgba(0, 122, 255, 0.14);
+  transform: translateY(-1px);
+}
+.dark .ws-composer-shell:focus-within {
+  background: rgba(40, 40, 44, 0.94);
+  border-color: rgba(10, 132, 255, 0.5);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 0 0 4px rgba(10, 132, 255, 0.16),
+    0 18px 44px -10px rgba(0, 0, 0, 0.72);
+}
+
+.ws-welcome-composer-wrap {
+  animation: ws-reveal-up 660ms var(--ws-ease-out-expo) 180ms both;
+}
+
+.ws-composer-shell .workspace-composer-body {
+  padding: 14px 16px 12px;
+}
+
+.ws-composer-shell .workspace-composer-textarea {
+  font-family: inherit;
+  font-size: 14.5px;
+  line-height: 1.6;
+  padding: 4px 4px 8px;
+}
+
+.ws-send-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(180deg, #1b88ff 0%, #007aff 100%);
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 122, 255, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  transition: transform 200ms var(--ws-ease-spring), box-shadow 220ms var(--ws-ease-out-expo), opacity 180ms ease, filter 180ms ease;
+}
+
+.dark .ws-send-btn {
+  background: linear-gradient(180deg, #2190ff 0%, #0a84ff 100%);
+  color: #ffffff;
+  box-shadow: 0 2px 10px rgba(10, 132, 255, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.ws-send-btn:hover:not(:disabled) {
+  transform: scale(1.06);
+  filter: brightness(1.06);
+  box-shadow: 0 6px 16px rgba(0, 122, 255, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+}
+
+.ws-send-btn:active:not(:disabled) {
+  transform: scale(0.93);
+}
+
+.ws-send-btn:disabled {
+  background: #e2e8f0;
+  color: #94a3b8;
+  box-shadow: none;
+  opacity: 0.85;
+}
+
+.dark .ws-send-btn:disabled {
+  background: #27272a;
+  color: #52525b;
+  box-shadow: none;
+}
+
+.ws-stop-btn {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%);
+  color: #ffffff;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-blue) 18%, transparent), 0 4px 12px rgba(15, 23, 42, 0.22);
+  transition: transform 180ms var(--ws-ease-spring), background 180ms ease, box-shadow 200ms ease;
+}
+
+.dark .ws-stop-btn {
+  background: linear-gradient(180deg, #f8fafc 0%, #e2e8f0 100%);
+  color: #09090b;
+}
+
+.ws-stop-btn:hover {
+  transform: scale(1.06);
+  background: linear-gradient(180deg, #ef4444 0%, #dc2626 100%);
+  color: #ffffff;
+  box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.18), 0 6px 16px rgba(220, 38, 38, 0.28);
+}
+
+.ws-stop-btn:active {
+  transform: scale(0.93);
+}
+
+/* ── Example Prompt Cards (Staggered Apple/Google Tiles) ── */
+.ws-prompt-card {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 15px;
+  border-radius: 18px;
+  background: var(--ws-surface-card);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--ws-border-hairline);
+  box-shadow: var(--ws-card-shadow);
+  text-align: left;
+  cursor: pointer;
+  animation: ws-card-stagger-in 580ms var(--ws-ease-out-expo) both;
+  animation-delay: calc(240ms + var(--stagger-index, 0) * 75ms);
+  transition:
+    transform 260ms var(--ws-ease-out-expo),
+    box-shadow 260ms var(--ws-ease-out-expo),
+    border-color 240ms var(--ws-ease-out-expo),
+    background-color 240ms var(--ws-ease-out-expo);
+}
+
+.ws-prompt-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.05) 0%, transparent 55%);
+  opacity: 0;
+  transition: opacity 260ms var(--ws-ease-out-expo);
+  pointer-events: none;
+}
+
+.ws-prompt-card:hover {
+  transform: translateY(-3px);
+  background: var(--ws-surface-card-hover);
+  border-color: var(--ws-border-hover);
+  box-shadow: var(--ws-card-shadow-hover);
+}
+
+.ws-prompt-card:hover::before {
+  opacity: 1;
+}
+
+.ws-prompt-card:active {
+  transform: translateY(-1px) scale(0.985);
+}
+
+.ws-prompt-card:focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: 2px;
+}
+
+.ws-prompt-arrow {
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.04);
+  color: var(--nexus-500);
+  transition: transform 260ms var(--ws-ease-spring), background-color 220ms ease, color 220ms ease;
+}
+
+.dark .ws-prompt-arrow {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.ws-prompt-card:hover .ws-prompt-arrow {
+  transform: translate(2px, -2px);
+  background: color-mix(in srgb, var(--accent-blue) 12%, transparent);
+  color: var(--accent-blue);
+}
+
+/* ── Sidebar Apple Frosted Refinement & Continuous Collapse Motion ── */
+.workspace-sidebar {
+  width: 240px;
+  transition: width 320ms var(--ws-ease-out-expo);
+  will-change: width;
+}
+
+.workspace-sidebar.is-collapsed {
+  width: 56px;
+}
+
+.ws-sidebar-glass {
+  background: rgba(235, 235, 240, 0.72);
+  backdrop-filter: blur(32px) saturate(190%);
+  -webkit-backdrop-filter: blur(32px) saturate(190%);
+}
+
+.dark .ws-sidebar-glass {
+  background: rgba(26, 26, 29, 0.84);
+}
+
+/* Header: logo fixed on the 27.5px rail, toggle button glides flush with right edge */
+.ws-sidebar-header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding-inline: 9px;
+}
+
+.ws-sidebar-brand {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  white-space: nowrap;
+  opacity: 1;
+  transform: translateX(0);
+  transition:
+    opacity 220ms var(--ws-ease-out-expo) 75ms,
+    transform 260ms var(--ws-ease-out-expo) 55ms;
+}
+
+.workspace-sidebar.is-collapsed .ws-sidebar-brand {
+  opacity: 0;
+  transform: translateX(-8px);
+  pointer-events: none;
+  transition:
+    opacity 130ms ease-out,
+    transform 160ms ease-out;
+}
+
+.ws-sidebar-brand-logo {
+  width: 37px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ws-sidebar-brand-name {
+  padding-left: 3px;
+}
+
+.ws-sidebar-toggle {
+  position: absolute;
+  right: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 37px;
+  height: 32px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  display: grid;
+  place-items: center;
+  color: var(--nexus-500);
+  background: transparent;
+  cursor: pointer;
+  transition:
+    background-color 180ms var(--ws-ease-out-expo),
+    border-color 180ms ease,
+    color 180ms ease,
+    box-shadow 180ms ease,
+    transform 180ms var(--ws-ease-spring);
+}
+
+.ws-sidebar-toggle:hover {
+  color: var(--nexus-100);
+  background: rgba(15, 23, 42, 0.06);
+}
+
+.dark .ws-sidebar-toggle:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.ws-sidebar-toggle:active {
+  transform: translateY(-50%) scale(0.92);
+}
+
+.ws-sidebar-toggle:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-blue) 42%, transparent);
+}
+
+.ws-sidebar-toggle-icons {
+  position: relative;
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+
+.ws-sidebar-toggle-icon {
+  position: absolute;
+  inset: 0;
+  width: 16px;
+  height: 16px;
+  opacity: 0;
+  transform: scale(0.76);
+  transition:
+    opacity 180ms ease,
+    transform 220ms var(--ws-ease-out-expo);
+}
+
+.ws-sidebar-toggle-icon.is-visible {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* Uniform 9px rail padding so every button box smoothly narrows 221px <-> 37px with zero icon shift */
+.ws-sidebar-actions {
+  padding-inline: 9px;
+}
+
+.ws-sidebar-footer {
+  padding: 10px 9px;
+}
+
+.ws-sidebar-item {
+  width: 100%;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+
+.ws-sidebar-icon-slot {
+  width: 35px;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ws-sidebar-label {
+  white-space: nowrap;
+  padding-left: 4px;
+  padding-right: 10px;
+  opacity: 1;
+  transform: translateX(0);
+  transition:
+    opacity 220ms var(--ws-ease-out-expo) 65ms,
+    transform 240ms var(--ws-ease-out-expo) 45ms;
+}
+
+.workspace-sidebar.is-collapsed .ws-sidebar-label {
+  opacity: 0;
+  transform: translateX(-6px);
+  pointer-events: none;
+  transition:
+    opacity 120ms ease-out,
+    transform 150ms ease-out;
+}
+
+/* Middle project list: fixed expanded inner width prevents text jitter while fading smoothly */
+.ws-sidebar-body {
+  opacity: 1;
+  transform: translateX(0);
+  transition:
+    opacity 220ms var(--ws-ease-out-expo) 80ms,
+    transform 260ms var(--ws-ease-out-expo) 60ms;
+}
+
+.workspace-sidebar.is-collapsed .ws-sidebar-body {
+  opacity: 0;
+  transform: translateX(-8px);
+  pointer-events: none;
+  transition:
+    opacity 130ms ease-out,
+    transform 160ms ease-out;
+}
+
+.ws-sidebar-body-inner {
+  width: 239px;
+}
+
+.ws-sidebar-new-btn {
+  background: var(--ws-surface-card-hover);
+  color: var(--nexus-100);
+  border: 1px solid var(--ws-border-hairline);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 4px 10px -4px rgba(15, 23, 42, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  transition: transform 200ms var(--ws-ease-spring), box-shadow 220ms var(--ws-ease-out-expo), border-color 200ms var(--ws-ease-out-expo), background-color 200ms ease;
+}
+
+.dark .ws-sidebar-new-btn {
+  background: rgba(39, 39, 42, 0.82);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.ws-sidebar-new-btn:hover {
+  border-color: var(--ws-border-hover);
+  box-shadow:
+    0 2px 6px rgba(15, 23, 42, 0.05),
+    0 8px 18px -6px rgba(37, 99, 235, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  transform: translateY(-0.5px);
+}
+
+.ws-sidebar-new-btn:active {
+  transform: scale(0.98);
+}
+
+.ws-sidebar-new-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--accent-blue) 12%, transparent);
+  color: var(--accent-blue);
+  transition: transform 220ms var(--ws-ease-spring), background-color 200ms ease, color 200ms ease;
+}
+
+.ws-sidebar-new-btn:hover .ws-sidebar-new-icon {
+  background: var(--accent-blue);
+  color: #ffffff;
+  transform: rotate(90deg);
+}
+
+.ws-sidebar-search {
+  background: rgba(15, 23, 42, 0.04);
+  color: var(--nexus-500);
+  border: 1px solid transparent;
+  transition: background-color 180ms var(--ws-ease-out-expo), border-color 180ms var(--ws-ease-out-expo), color 180ms ease;
+}
+
+.dark .ws-sidebar-search {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.ws-sidebar-search:hover {
+  background: rgba(15, 23, 42, 0.065);
+  color: var(--nexus-200);
+}
+
+.dark .ws-sidebar-search:hover {
+  background: rgba(255, 255, 255, 0.085);
+}
+
+.ws-sidebar-nav-btn {
+  color: var(--nexus-400);
+  background: transparent;
+  border: 1px solid transparent;
+  transition: background-color 180ms var(--ws-ease-out-expo), border-color 180ms ease, color 180ms ease;
+}
+
+.ws-sidebar-nav-btn:hover {
+  background: rgba(15, 23, 42, 0.05);
+  color: var(--nexus-100);
+}
+
+.dark .ws-sidebar-nav-btn:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+/* ── Apple / Google Inspector — Hardware IR Panel ── */
+.ws-ir-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 9999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--nexus-500);
+  border: 1px solid transparent;
+  background: transparent;
+  transition: color 200ms var(--ws-ease-out-expo), background-color 200ms var(--ws-ease-out-expo), border-color 200ms var(--ws-ease-out-expo), transform 180ms var(--ws-ease-spring);
+}
+
+.ws-ir-toggle:hover {
+  color: var(--nexus-100);
+  background: rgba(15, 23, 42, 0.05);
+}
+
+.dark .ws-ir-toggle:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.ws-ir-toggle.is-active {
+  color: var(--accent-blue);
+  background: color-mix(in srgb, var(--accent-blue) 10%, transparent);
+  border-color: color-mix(in srgb, var(--accent-blue) 22%, transparent);
+}
+
+.ws-ir-toggle:active {
+  transform: scale(0.95);
+}
+
+.ws-ir-surface {
+  background: #efeff4;
+  border-left: 0.5px solid rgba(0, 0, 0, 0.08);
+}
+
+.dark .ws-ir-surface {
+  background: #161618;
+  border-left-color: rgba(255, 255, 255, 0.09);
+}
+
+.ws-ir-header {
+  height: 48px;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 0.5px solid rgba(0, 0, 0, 0.08);
+  background: rgba(239, 239, 244, 0.78);
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  box-shadow: 0 8px 20px -16px rgba(0, 0, 0, 0.14);
+}
+.dark .ws-ir-header {
+  background: rgba(22, 22, 24, 0.78);
+  border-bottom-color: rgba(255, 255, 255, 0.09);
+}
+
+.ws-ir-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 9999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--nexus-400);
+  transition: color 180ms var(--ws-ease-out-expo), background-color 180ms var(--ws-ease-out-expo), transform 140ms ease;
+}
+.ws-ir-action-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.ws-ir-action-btn:hover:not(:disabled) {
+  color: var(--nexus-100);
+  background: rgba(15, 23, 42, 0.06);
+}
+
+.dark .ws-ir-action-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.ws-ir-action-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.ws-ir-card {
+  border-radius: 16px;
+  background: #ffffff;
+  border: 0.5px solid rgba(0, 0, 0, 0.07);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03), 0 6px 18px -8px rgba(0, 0, 0, 0.06);
+  overflow: hidden;
+  transition: border-color 220ms var(--ws-ease-out-expo), box-shadow 220ms var(--ws-ease-out-expo), background-color 220ms var(--ws-ease-out-expo);
+}
+.dark .ws-ir-card {
+  background: #1e1e21;
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.32);
+}
+
+.ws-ir-card:hover {
+  border-color: rgba(15, 23, 42, 0.12);
+}
+
+.dark .ws-ir-card:hover {
+  border-color: rgba(255, 255, 255, 0.13);
+}
+
+.ws-ir-card:focus-within {
+  border-color: var(--ws-border-hover);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-blue) 8%, transparent), var(--ws-card-shadow);
+}
+
+.ws-ir-card-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--ws-border-hairline);
+}
+
+.ws-ir-icon-badge {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ws-ir-count-pill {
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--nexus-500);
+  background: rgba(15, 23, 42, 0.045);
+}
+
+.dark .ws-ir-count-pill {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.ws-ir-module-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: var(--ws-surface-card);
+  border: 1px solid var(--ws-border-hairline);
+  box-shadow: var(--ws-card-shadow);
+  transition: border-color 220ms var(--ws-ease-out-expo), box-shadow 220ms var(--ws-ease-out-expo);
+}
+
+.ws-ir-module-row:focus-within {
+  border-color: var(--ws-border-hover);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-blue) 8%, transparent);
+}
+
+.ws-ir-module-input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.035);
+  border: 1px solid transparent;
+  font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+  font-size: 12px;
+  color: var(--nexus-100);
+  outline: none;
+  transition: background-color 180ms ease, border-color 180ms ease;
+}
+
+.dark .ws-ir-module-input {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.ws-ir-module-input:focus {
+  background: var(--ws-surface-card-hover);
+  border-color: var(--ws-border-hover);
+}
+
+/* ── Keyframes ── */
+@keyframes ws-hero-emblem-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.9);
+    filter: blur(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes ws-reveal-up {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+    filter: blur(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+@keyframes ws-card-stagger-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ws-emblem-breathe {
+  0%, 100% { opacity: 0.55; transform: scale(0.96); }
+  50% { opacity: 1; transform: scale(1.06); }
+}
+
+@keyframes ws-ambient-drift-a {
+  0% { transform: translateX(-58%) translateY(0) scale(1); }
+  100% { transform: translateX(-52%) translateY(14px) scale(1.06); }
+}
+
+@keyframes ws-ambient-drift-b {
+  0% { transform: translateX(-32%) translateY(0) scale(1); }
+  100% { transform: translateX(-38%) translateY(-12px) scale(1.05); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ws-welcome-ambient::before,
+  .ws-welcome-ambient::after,
+  .ws-hero-emblem,
+  .ws-hero-emblem::after,
+  .ws-hero-title,
+  .ws-hero-subtitle,
+  .ws-welcome-composer-wrap,
+  .ws-prompt-card {
+    animation: none !important;
+  }
+  .ws-composer-shell,
+  .ws-prompt-card,
+  .ws-prompt-arrow,
+  .ws-send-btn,
+  .ws-primary-btn,
+  .ws-stage-pill,
+  .workspace-sidebar,
+  .ws-sidebar-brand,
+  .ws-sidebar-toggle,
+  .ws-sidebar-toggle-icon,
+  .ws-sidebar-label,
+  .ws-sidebar-body {
+    transition: none !important;
+  }
+}
+
+/* ── Apple HIG Accessibility: Reduce Transparency & Increase Contrast ── */
+@media (prefers-reduced-transparency: reduce) {
+  .ws-topbar,
+  .ws-ir-header,
+  .ws-sidebar-glass,
+  .ws-composer-shell {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: #ffffff !important;
+  }
+  .dark .ws-topbar,
+  .dark .ws-ir-header,
+  .dark .ws-sidebar-glass,
+  .dark .ws-composer-shell {
+    background: #141820 !important;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --ws-border-hairline: rgba(15, 23, 42, 0.24);
+    --nexus-500: #475569;
+  }
+  .dark {
+    --ws-border-hairline: rgba(255, 255, 255, 0.26);
+    --nexus-500: #a1a1aa;
+  }
+  .ws-ir-card,
+  .ws-composer-shell,
+  .ws-stage-pill.is-active {
+    border-color: var(--ws-border-hairline) !important;
+  }
+}

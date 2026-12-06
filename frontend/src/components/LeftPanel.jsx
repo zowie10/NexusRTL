@@ -1,25 +1,28 @@
 import { useState } from 'react';
 import { useNexus } from '../context/NexusContext';
 import DefectCard from './DefectCard';
+import { ActionTypes } from '../context/nexusReducer.js';
 import {
   Send, ShieldCheck, ShieldAlert, ShieldX,
-  CheckCircle2, AlertTriangle, XCircle,
-  Cpu, Bot, User, Undo2,
+  CheckCircle2, AlertTriangle, XCircle, Copy,
+  Cpu, Bot, User, Undo2, Expand, Minimize2, X,
 } from 'lucide-react';
 
 export default function LeftPanel() {
   const {
     state, setChatInput, submitNL, runStaticCheck, generateRTL,
     autoFixIR, undoFix, focusDefect, ignoreDefect, undoResolve,
+    continuePhase2, dispatch,
   } = useNexus();
 
   const {
     messages = [], defects = [], currentStage = 1,
     generateLocked = false, chatInput = '', isProcessing = false,
-    showUndoBar = false,
+    showUndoBar = false, pendingPhase2 = null,
   } = state;
 
   const [showConfirm, setShowConfirm] = useState(false);
+  const [expanded, setExpanded] = useState(false);
 
   const activeDefects = (defects || []).filter(d => !d.ignored && !d.resolved);
   const ignoredDefects = (defects || []).filter(d => d.ignored);
@@ -32,7 +35,14 @@ export default function LeftPanel() {
   const hasIgnored = ignoredDefects.length > 0;
   const hasResolved = resolvedDefects.length > 0;
 
-  const handleSend = () => { if (!chatInput.trim() || isProcessing) return; submitNL(chatInput); };
+  const handleSend = () => {
+    if (!chatInput.trim() || isProcessing) return;
+    // 已生成过 IR（stage>=2）：发送新需求 = 自动开启新一轮，先重置再提交
+    if (currentStage >= 2) {
+      dispatch({ type: ActionTypes.RESET_ALL });
+    }
+    submitNL(chatInput);
+  };
   const handleKeyDown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(); } };
 
   const handleAutoFix = () => { setShowConfirm(true); };
@@ -40,7 +50,7 @@ export default function LeftPanel() {
   const cancelAutoFix = () => { setShowConfirm(false); };
 
   return (
-    <aside className="flex flex-col h-full bg-nexus-900/60 backdrop-blur-sm border-r border-nexus-700/50">
+    <aside className="flex flex-col h-full bg-nexus-800 border-r border-nexus-700">
       {/* ===== 撤销栏 ===== */}
       {showUndoBar && (
         <div className="flex items-center gap-3 px-4 py-2.5 shrink-0
@@ -87,7 +97,11 @@ export default function LeftPanel() {
         <Bot className="w-4 h-4 text-accent-blue" />
         <span className="text-sm font-medium text-nexus-300">交互与澄清区</span>
         {currentStage >= 3 && (
-          <span className="ml-auto text-xs px-2 py-0.5 rounded bg-accent-yellow/10 text-accent-yellow border border-accent-yellow/20">静态检查中</span>
+          <span className={`ml-auto text-xs px-2 py-0.5 rounded border ${isProcessing
+            ? 'bg-accent-yellow/10 text-accent-yellow border-accent-yellow/20'
+            : 'bg-accent-green/10 text-accent-green border-accent-green/20'}`}>
+            {isProcessing ? '静态检查中...' : '检查完成'}
+          </span>
         )}
       </div>
 
@@ -105,7 +119,7 @@ export default function LeftPanel() {
               <span className="text-xs font-medium text-nexus-500">
                 {msg.role === 'user' ? '您' : msg.role === 'assistant' ? 'Nexus AI' : '系统'}
               </span>
-              <p className={`text-sm text-nexus-300 leading-relaxed whitespace-pre-wrap break-words mt-0.5 ${(msg.content.startsWith('⏳') || msg.content.startsWith('🔍')) && isProcessing ? 'animate-pulse' : ''}`}>{msg.content}</p>
+              <p className={`text-sm text-nexus-300 leading-relaxed whitespace-pre-wrap break-words mt-0.5 ${(msg.content.startsWith('⏳') || msg.content.startsWith('🔍')) && isProcessing && messages[messages.length - 1]?.id === msg.id ? 'animate-pulse' : ''}`}>{msg.content}</p>
             </div>
           </div>
         ))}
@@ -156,6 +170,24 @@ export default function LeftPanel() {
             )}
             {/* 缺陷合并列表（致命+警告纵向排列） */}
             <div className="space-y-2">
+              {/* 一键复制 */}
+              <button onClick={() => {
+                const all = [...fatalDefects, ...warningDefects];
+                const text = all.map((d, i) =>
+                  `${i + 1}. [${d.type === 'fatal' ? '致命' : '警告'}] ${d.title}\n   ${d.description}\n` +
+                  (d.options?.length ? '   可选项:\n' + d.options.map(o => `     - ${o}`).join('\n') : '')
+                ).join('\n\n');
+                navigator.clipboard.writeText(text).then(() => {
+                  const btn = document.getElementById('copy-all-btn');
+                  if (btn) { btn.textContent = '✅ 已复制'; setTimeout(() => { btn.textContent = '📋 复制全部问题'; }, 2000); }
+                });
+              }}
+                id="copy-all-btn"
+                className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-medium
+                           border border-nexus-600/60 text-nexus-400 hover:text-nexus-200 hover:border-nexus-500
+                           bg-nexus-900/50 hover:bg-nexus-800/50 transition-all">
+                <Copy className="w-3.5 h-3.5" /> 复制全部问题 ({fatalDefects.length + warningDefects.length})
+              </button>
               {[...fatalDefects, ...warningDefects].map(d => (
                 <DefectCard key={d.id} defect={d} onJump={() => focusDefect(d.id)} />
               ))}
@@ -221,23 +253,67 @@ export default function LeftPanel() {
         )}
 
       {/* 底部 */}
-      <div className="border-t border-nexus-800 p-4 space-y-3 shrink-0">
+      <div className={`border-t border-nexus-800 p-4 space-y-3 shrink-0 ${expanded ? 'flex-1 min-h-0' : ''}`}>
+        {/* 方式 B 继续生成横幅 */}
+        {pendingPhase2 && (
+          <div className="rounded-xl border border-accent-purple/40 bg-accent-purple/10 p-3 flex items-center gap-3
+                          animate-in fade-in slide-in-from-bottom-2 duration-300">
+            <div className="flex-1 min-w-0">
+              <p className="text-xs font-semibold text-nexus-200">已保留 {pendingPhase2.interfaceDefs?.length || 0} 个接口信号</p>
+              <p className="text-[11px] text-nexus-500 mt-0.5 truncate">换好模型后点击「继续生成」，用新模型完成时序/数据流推导</p>
+            </div>
+            <button onClick={continuePhase2} disabled={isProcessing}
+              className="shrink-0 px-3 py-2 rounded-lg text-xs font-semibold
+                         bg-accent-purple/20 text-accent-purple border border-accent-purple/40
+                         hover:bg-accent-purple/30 disabled:opacity-40 transition-all">
+              ▶ 继续生成
+            </button>
+            <button onClick={() => dispatch({ type: ActionTypes.SET_PENDING_PHASE2, payload: null })}
+              className="shrink-0 p-1.5 rounded-lg text-nexus-500 hover:text-nexus-300 hover:bg-nexus-800 transition-all"
+              title="放弃保留的端口">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         <div className="relative">
           <textarea value={chatInput} onChange={e => setChatInput(e.target.value)} onKeyDown={handleKeyDown}
-            placeholder="描述您的硬件设计需求..." rows={2}
-            className="w-full px-4 py-2.5 pr-10 bg-nexus-900 border border-nexus-700 rounded-xl
+            placeholder={currentStage >= 2 ? '输入新需求将开启新一轮生成...' : '描述您的硬件设计需求...'}
+            rows={expanded ? 12 : 2}
+            className="w-full px-4 py-2.5 pr-20 bg-nexus-900 border border-nexus-700 rounded-xl
                        text-nexus-200 placeholder-nexus-600 text-sm resize-none
                        focus:border-accent-blue focus:outline-none input-glow transition-all duration-200"
-            disabled={currentStage >= 3} />
-          <button onClick={handleSend} disabled={!chatInput.trim() || currentStage >= 3 || isProcessing}
-            className="absolute right-2 bottom-2 p-1.5 rounded-lg bg-accent-blue/20 text-accent-blue
-                       hover:bg-accent-blue/30 disabled:opacity-30 disabled:cursor-not-allowed transition-all">
-            <Send className="w-4 h-4" />
-          </button>
+            disabled={isProcessing} />
+          <div className="absolute right-2 bottom-2 flex items-center gap-1">
+            <button onClick={() => setExpanded(!expanded)}
+              className="p-1.5 rounded-lg text-nexus-500 hover:text-nexus-300 hover:bg-nexus-800 transition-all"
+              title={expanded ? '收起输入框' : '展开放大输入框'}>
+              {expanded ? <Minimize2 className="w-4 h-4" /> : <Expand className="w-4 h-4" />}
+            </button>
+            <button onClick={handleSend} disabled={!chatInput.trim() || isProcessing}
+              className="p-1.5 rounded-lg bg-accent-blue/20 text-accent-blue
+                         hover:bg-accent-blue/30 disabled:opacity-30 disabled:cursor-not-allowed transition-all">
+              <Send className="w-4 h-4" />
+            </button>
+          </div>
         </div>
         <div className="flex gap-2">
           {currentStage >= 2 && (
-            <button onClick={runStaticCheck} disabled={currentStage > 2 || isProcessing}
+            <button onClick={() => {
+              console.log('[Reset] button clicked');
+              dispatch({ type: ActionTypes.RESET_ALL });
+              setChatInput('');
+              console.log('[Reset] dispatched RESET_ALL');
+            }}
+              className="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-medium
+                         border border-nexus-700 text-nexus-500 hover:border-nexus-600 hover:text-nexus-400
+                         transition-all"
+              title="清空当前 IR，重新开始新一轮生成">
+              🆕 新需求
+            </button>
+          )}
+          {currentStage >= 2 && (
+            <button onClick={runStaticCheck} disabled={currentStage < 2 || isProcessing}
               className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium
                          bg-nexus-800 border border-nexus-700 text-nexus-300
                          hover:bg-nexus-700 hover:border-nexus-600 disabled:opacity-50 disabled:cursor-not-allowed transition-all">

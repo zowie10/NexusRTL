@@ -7,10 +7,9 @@ import { Sun, Moon } from 'lucide-react';
 export default function ThemeToggle() {
   const [dark, setDark] = useState(() => {
     if (typeof window !== 'undefined') {
-      return localStorage.getItem('theme') === 'dark' ||
-        (!localStorage.getItem('theme') && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      return localStorage.getItem('theme') === 'dark';
     }
-    return true;
+    return false;
   });
 
   useEffect(() => {
@@ -30,15 +29,13 @@ export default function ThemeToggle() {
       className="relative w-10 h-10 rounded-xl flex items-center justify-center
                  bg-nexus-800 border border-nexus-700 hover:border-nexus-600
                  text-nexus-400 hover:text-nexus-200
-                 transition-all duration-300 group"
+                 transition-all duration-300"
       title={dark ? '切换到白天模式' : '切换到夜间模式'}
     >
-      <div className="absolute inset-0 rounded-xl bg-gradient-to-br opacity-0 group-hover:opacity-100 transition-opacity duration-300
-                      ${dark ? 'from-blue-500/10 to-cyan-500/10' : 'from-amber-500/10 to-orange-500/10'}" />
       {dark ? (
-        <Moon className="w-5 h-5 text-accent-blue relative z-10" />
+        <Moon className="w-5 h-5 text-accent-blue" />
       ) : (
-        <Sun className="w-5 h-5 text-amber-500 relative z-10" />
+        <Sun className="w-5 h-5 text-amber-500" />
       )}
     </button>
   );

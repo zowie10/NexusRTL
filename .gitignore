@@ -20,5 +20,13 @@ Thumbs.db
 # Reasonix
 .reasonix/
 
-# temp scripts
+# temp scripts & local runtime artifacts
 backend/fix_suggestions.py
+backend/work/
+.env
+.env.*
+!.env.example
+.playwright-cli/
+output/
+*.log
+promo-video/out/

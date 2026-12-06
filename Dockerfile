@@ -9,10 +9,14 @@ COPY frontend/ ./
 RUN npm run build
 
 # ============================================================
-# 阶段2: 后端 + 前端静态文件
+# 阶段2: 后端 + 前端静态文件（适配 Render 动态 PORT）
 # ============================================================
 FROM python:3.12-slim
 WORKDIR /app
+
+# 安装开源 Verilog 仿真工具 Icarus Verilog（支持云端仿真）
+RUN apt-get update && apt-get install -y --no-install-recommends iverilog \
+    && rm -rf /var/lib/apt/lists/*
 
 # 安装后端依赖
 COPY backend/requirements.txt ./
@@ -25,4 +29,5 @@ COPY backend/*.py ./
 COPY --from=frontend-build /frontend/dist ./static
 
 EXPOSE 8080
-CMD ["python", "main.py"]
+# 兼容 Render 注入的 PORT 环境变量（本地运行默认 8080）
+CMD ["sh", "-c", "uvicorn main:app --host 0.0.0.0 --port ${PORT:-8080}"]

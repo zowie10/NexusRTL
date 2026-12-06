@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NexusRTL Copilot 使用文档</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:#fbfbfa; color:#1a1a1a; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", sans-serif; line-height:1.85; }
+
+  /* 左侧导航 */
+  nav { position:fixed; left:0; top:0; bottom:0; width:200px; background:#fff; border-right:1px solid #e5e5e5; padding:56px 16px 28px; overflow-y:auto; z-index:10; }
+  nav h4 { font-size:11px; text-transform:uppercase; letter-spacing:1.2px; color:#aaa; margin-bottom:14px; }
+  nav a { display:block; padding:5px 10px; border-radius:5px; font-size:13px; color:#666; text-decoration:none; margin-bottom:1px; transition:.12s; }
+  nav a:hover, nav a.active { background:#f4f4f4; color:#111; }
+
+  main { margin-left:200px; max-width:780px; padding:60px 36px 100px; }
+  h1 { font-size:2em; font-weight:800; margin-bottom:4px; }
+  h2 { font-size:1.4em; font-weight:700; margin:52px 0 16px; padding-bottom:6px; border-bottom:2px solid #e5e5e5; scroll-margin-top:20px; }
+  h3 { font-size:1.1em; font-weight:600; margin:32px 0 10px; color:#222; }
+  p { margin:0 0 14px; color:#333; }
+  .sub { color:#888; font-size:15px; margin-bottom:40px; }
+  .tip { background:#f0f7ff; border-left:4px solid #0969da; padding:14px 18px; border-radius:0 8px 8px 0; margin:16px 0; font-size:14px; color:#444; }
+  .warn { background:#fff8e1; border-left:4px solid #e6a700; padding:14px 18px; border-radius:0 8px 8px 0; margin:16px 0; font-size:14px; color:#444; }
+  table { width:100%; border-collapse:collapse; margin:14px 0; font-size:14px; }
+  th, td { border:1px solid #ddd; padding:9px 12px; text-align:left; }
+  th { background:#f6f8fa; font-weight:600; }
+  tr:nth-child(even) { background:#fafafa; }
+  code { background:#f4f4f4; padding:2px 6px; border-radius:4px; font-size:0.9em; font-family:"JetBrains Mono",Consolas,monospace; }
+  ul, ol { padding-left:22px; margin:0 0 14px; }
+  li { margin:5px 0; color:#333; }
+  strong { color:#111; }
+
+  @media (max-width:860px) { nav { display:none; } main { margin-left:0; padding:32px 18px; } }
+</style>
+</head>
+<body>
+
+<nav>
+  <h4>目录</h4>
+  <a href="#home">主页功能</a>
+  <a href="#hero">一、Hero 输入区</a>
+  <a href="#chat">二、消息与对话区</a>
+  <a href="#ir">三、IR 面板</a>
+  <a href="#check">四、静态缺陷检查</a>
+  <a href="#fix">五、修复缺陷</a>
+  <a href="#rtl">六、生成 RTL 代码</a>
+  <a href="#tb">七、生成 Testbench</a>
+  <a href="#sidebar">八、左侧边栏</a>
+  <a href="#ai">九、AI 硬件助手</a>
+  <a href="#settings">十、设置</a>
+  <a href="#tips">十一、使用技巧</a>
+</nav>
+
+<main>
+
+<h1>
+  <span style="font-weight: 800;">NexusRTL</span>
+  <span style="font-weight: 500;"> Copilot</span>
+    <span style="font-weight: 600;">使用文档</span>
+</h1>
+
+<p class="sub">界面功能详解 · 操作步骤 · 使用技巧</p>
+<p><em>作者：Zowie Zhang</em></p> 
+<h6><em>更新时间：2026-8-12</h6></p> 
+<!-- ==================== 0 ==================== -->
+<h2 id="home">主页功能</h2>
+
+<h3>🌐配置 API（右上角导航）</h3>
+<p>NexusRTL 采用 <strong>BYOK（自带 Key）</strong> 模式。首次使用或更换模型时，点击主页右上角 <strong>"配置 API"</strong>，从右侧滑出配置抽屉面板：</p>
+
+<ol>
+  <li><strong>快捷预设</strong>：面板顶部提供 8 个常用提供商的预设按钮（DeepSeek、OpenAI、硅基流动、阿里百炼、智谱、Moonshot、OpenRouter、Ollama），点击自动填充 API 地址和默认模型名</li>
+  <li><strong>API 地址</strong>：输入 LLM 的 API 端点地址，如 <code>https://api.deepseek.com/v1</code>。只要兼容 OpenAI 接口格式的地址均可使用，包括第三方中转站</li>
+  <li><strong>API Key</strong>：输入你的 secret key（sk-xxx...）。输入框右侧有眼睛图标可切换明文/密文显示</li>
+  <li><strong>模型名称</strong>：填写 Key 后系统自动拉取可用模型列表。可从下拉菜单点击选择，也可手动输入。右侧有刷新按钮可重新拉取</li>
+  <li><strong>验证连接</strong>：点击「连接并进入」按钮，系统向 API 地址发送请求验证 Key 有效性。验证通过后自动进入深度工作区。验证失败会显示具体错误信息（如 401 认证失败、网络不可达等）</li>
+  <li><strong>演示模式</strong>：如果没有 API Key，可点击「演示模式」进入预设演示流程（无需 Key，使用内置示例数据走完整个流水线）</li>
+</ol>
+
+<div class="tip">
+  <strong>提示：</strong>API Key 仅存储在浏览器本地 <code>localStorage</code> 中，不会上传到任何服务器。
+</div>
+
+<h3>⚓联系我们</h3>
+<p>点击主页右上角 <strong>"联系我们"</strong>，页面切换到联系方式页，包含以下渠道：</p>
+<ul>
+  <li><strong>微信公众号</strong>：搜索 <strong>NexusRTL</strong> 关注，获取最新功能更新和使用教程</li>
+  <li><strong>GitHub</strong>：访问 <a href="https://github.com/zowie10/NexusRTL" target="_blank">github.com/zowie10/NexusRTL</a>，提交 Issue 反馈问题或建议，欢迎 Star ⭐</li>
+  <li><strong>邮件</strong>：发送邮件至项目维护者，处理商务合作和深度技术支持</li>
+    <li><strong>客服</strong>：扫码添加客服WeChat或者客服QQ，工作时间：工作日9：00-17：00</li>
+</ul>
+<p>点击左上角「返回首页」回到主页。</p>
+
+<h3>🌏中英文切换</h3>
+<p>主页右上角点击地球图标 <strong>"中/EN"</strong> 切换界面语言，主页和深度工作区的固定文字同步切换。</p>
+
+
+<div class="warn">
+  <strong>格式说明：</strong>本文档假设你已完成 API 配置并进入深度工作区。如尚未配置，建议先阅读上述步骤。
+</div>
+
+<!-- ==================== 1 ==================== -->
+
+<h2 id="hero">一、Hero 输入区</h2>
+<p>进入<strong>深度工作区</strong>后，屏幕中央是 <strong>Hero 输入区</strong>，包含：</p>
+<ul>
+  <li><strong>欢迎标题和副标题</strong>：引导你输入硬件设计需求</li>
+  <li><strong>整合式输入框</strong>：顶栏放功能按钮（检查、生成RTL等），底栏是输入区，左侧有 <code>+</code> 按钮（多模态预留），右侧是麦克风和发送按钮</li>
+  <li><strong>示例标签</strong>：输入框下方有三个示例（"设计一个带使能和暂停功能的计数器模块"等），点击填入输入框，右侧有 <code>✕</code> 可逐条关闭</li>
+  <li><strong>阶段指示器</strong>：消息区顶部显示四个阶段（NL Spec → IR 建模 → 静态检查 → RTL 生成），当前阶段高亮</li>
+</ul>
+
+<h3>发送需求</h3>
+<ol>
+  <li>在输入框输入硬件需求描述，例如：<strong>"帮我写一个8位加法器"</strong></li>
+  <li>按 <code>Enter</code> 或点击发送按钮</li>
+  <li>系统先做<strong>意图检查</strong>（LLM 判断是否为硬件设计需求，约 1-2 秒）</li>
+  <li>通过后进入 <strong>IR 提取</strong>阶段</li>
+</ol>
+
+<div class="tip">
+  <strong>提示：</strong>输入得越具体，IR 越精确。尽量写明信号位宽、功能边界、异常处理方式。模糊的需求会导致很多"未指定"标注。
+</div>
+
+<!-- ==================== 2 ==================== -->
+<h2 id="chat">二、消息与对话区</h2>
+<p>发送需求后，屏幕从 Hero 居中布局切换为<strong>对话流模式</strong>：</p>
+<ul>
+  <li><strong>用户消息</strong>：右对齐，深色气泡（你发送的内容）</li>
+  <li><strong>系统反馈</strong>：左对齐，浅色气泡（AI 的进度提示、结果反馈）</li>
+  <li><strong>缺陷卡片</strong>：静态检查后嵌入消息流，包含错误描述、修复选项、操作按钮</li>
+  <li><strong>RTL 代码块</strong>：生成后显示为代码卡片，支持复制和下载</li>
+  <li><strong>引导按钮</strong>：关键步骤完成后出现 <code>∟ 开始静态检查</code> / <code>∟ 生成 RTL 代码</code> 等低调引导</li>
+</ul>
+
+<p>消息气泡可以被复制，鼠标移到助手消息上会显示复制和编辑按钮。</p>
+
+<!-- ==================== 3 ==================== -->
+<h2 id="ir">三、IR 面板（右侧）</h2>
+<p>IR 提取完成后，右侧自动弹出 <strong>IR 编辑面板</strong>。面板包含四个维度表格：</p>
+
+<table>
+  <tr><th>表格</th><th>列</th><th>说明</th></tr>
+  <tr><td>① 接口定义</td><td>信号名 / 位宽 / 方向 / CDC</td><td>模块的所有输入输出信号</td></tr>
+  <tr><td>② 时序与 FSM</td><td>流水线级数 / 状态转移 / 条件</td><td>状态机结构，纯组合逻辑则为空</td></tr>
+  <tr><td>③ 控制与数据流</td><td>触发源 / 逻辑表达式 / 数据通路</td><td>每个输出信号怎么算出来的</td></tr>
+  <tr><td>④ 边界约束</td><td>溢出处理 / 复位初值 / 极限情况</td><td>异常处理和复位行为</td></tr>
+</table>
+
+<h3>IR 面板操作</h3>
+<ul>
+  <li><strong>编辑</strong>：所有单元格<strong>双击即可直接修改</strong></li>
+  <li><strong>查看解释</strong>：每个表格标题旁有 <code>?</code> 图标，悬浮显示通俗说明</li>
+  <li><strong>复制</strong>：每个表格标题栏右侧有复制按钮，导出当前表格数据</li>
+  <li><strong>折叠/展开</strong>：通过主内容区和 IR 面板之间的边界按钮切换</li>
+  <li><strong>高亮跳转</strong>：从缺陷卡片点击 <code>→</code> 箭头，IR 面板对应行以橙色高亮 3 秒</li>
+</ul>
+
+<div class="warn">
+  <strong>注意：</strong>IR 面板初始默认折叠（可手动展开），在数据提取完成时自动弹出。
+</div>
+
+<!-- ==================== 4 ==================== -->
+<h2 id="check">四、静态缺陷检查</h2>
+<p>IR 提取完成后，有以下方式触发检查：</p>
+<ul>
+  <li>点击输入框上方的 <strong>「检查」</strong> 胶囊按钮</li>
+  <li>点击消息区的 <strong>∟ 开始静态检查</strong> 引导按钮</li>
+</ul>
+
+<p>系统在本地执行 <strong>10+条规则</strong>（不消耗 Token），检查结果分为两类：</p>
+
+<table>
+  <tr><th>级别</th><th>含义</th><th>行为</th></tr>
+  <tr><td><span style="color:#d32f2f;font-weight:700;">Fatal</span></td><td>致命错误</td><td>锁定「生成RTL」按钮，必须解决</td></tr>
+  <tr><td><span style="color:#f5a623;font-weight:700;">Warning</span></td><td>警告</td><td>不锁定流程，可选择忽略</td></tr>
+</table>
+
+<h3>常见缺陷一览</h3>
+<table>
+  <tr><th>缺陷</th><th>触发条件</th><th>修复方向</th></tr>
+  <tr><td>接口悬空</td><td>输出信号无 trigger_source</td><td>③号表格补充驱动</td></tr>
+  <tr><td>复位遗漏</td><td>FSM/寄存器缺复位初值</td><td>④号表格填 reset_value</td></tr>
+  <tr><td>位宽未指定</td><td>信号 width=0</td><td>手动填入或 AI 建议位宽</td></tr>
+  <tr><td>CDC 风险</td><td>跨时钟域无同步机制</td><td>添加同步器说明</td></tr>
+  <tr><td>变量闭环断裂</td><td>FSM 条件引用未定义变量</td><td>③号表格补全定义</td></tr>
+  <tr><td>握手不完整</td><td>有 valid 无 ready（或反之）</td><td>补充配对信号</td></tr>
+  <tr><td>符号未声明</td><td>数据信号缺 signed 属性</td><td>①号表格设 signed=true/false</td></tr>
+  <tr><td>...</td><td>...</td><td>...</td></tr>
+</table>
+
+<!-- ==================== 5 ==================== -->
+<h2 id="fix">五、修复缺陷</h2>
+<p>每条缺陷以卡片形式出现在消息流中，提供以下操作：</p>
+
+<ul>
+  <li><strong>选择修复方案</strong>：点击 LLM 建议的 radio 选项（如"位宽设为 8 位"）</li>
+  <li><strong>AI 自动修复</strong>：选中方案后点击「AI 自动修复」，系统调用 LLM 根据方案修正 IR 数据。修改后的单元格以<strong>橙色高亮</strong>标记</li>
+  <li><strong>手动修改</strong>：点击「手动修改」跳转到 IR 面板对应行自行编辑</li>
+  <li><strong>自定义方案</strong>：在输入框填入自己的修复思路，点「分析」让 AI 评估可行性</li>
+  <li><strong>忽略警告</strong>：Warning 级别可直接忽略（已忽略列表可展开、可撤销）</li>
+  <li><strong>撤销修复</strong>：如果 AI 自动修复效果不满意，点击顶部黄色撤销栏恢复</li>
+</ul>
+
+<div class="tip">
+  <strong>建议：</strong>先让 AI 批量自动修复，再手动微调个别缺陷。修复前系统自动保存快照，修改均可回退。
+</div>
+
+<!-- ==================== 6 ==================== -->
+<h2 id="rtl">六、生成 RTL 代码</h2>
+<p>所有 Fatal 错误清零后，触发生成：</p>
+<ul>
+  <li>点击输入框上方 <strong>「生成RTL」</strong> 胶囊按钮</li>
+  <li>或点击消息区 <strong>∟ 生成 RTL 代码</strong> 引导按钮</li>
+</ul>
+<p>系统通过 <strong>SSE 流式</strong> 输出 Verilog 代码，逐字符在消息区渲染为代码卡片。</p>
+
+<h3>RTL 代码卡片操作</h3>
+<ul>
+  <li><strong>复制</strong>：点击卡片右上角「复制」按钮，一键复制全部代码</li>
+  <li><strong>下载</strong>：点击「下载」保存为 <code>nexus_rtl.v</code> 文件</li>
+</ul>
+
+<div class="warn">
+  <strong>失败处理：</strong>如果提示"模型未生成有效的 control_data_flow"，说明当前模型能力不足。建议切换到更强模型（如 Kimi K3 或 gpt-5.5）重试。也可以尝试把需求拆分成更小的子模块分别生成。
+</div>
+
+<!-- ==================== 7 ==================== -->
+<h2 id="tb">七、生成 Testbench</h2>
+<p>RTL 代码生成后，代码块下方出现 <strong>∟ 生成 Testbench</strong> 低调引导。点击后：</p>
+<ol>
+  <li>发出右对齐用户气泡"请生成 Testbench"</li>
+  <li>显示 <code>⏳ 正在生成 Testbench...</code> 加载提示</li>
+  <li>生成完成后，TB 代码卡片出现在 RTL 下方，同样支持复制操作</li>
+  <li>显示左对齐助手气泡"✅ Testbench 已生成，可在下方查看"</li>
+</ol>
+
+<!-- ==================== 8 ==================== -->
+<h2 id="sidebar">八、左侧边栏</h2>
+<p>左侧边栏提供项目管理功能：</p>
+<ul>
+  <li><strong>Logo 和项目名</strong>：点击 Logo 可折叠/展开侧边栏</li>
+  <li><strong>新建项目</strong>：点击打开项目配置弹窗，新建后 IR 面板自动隐藏</li>
+  <li><strong>搜索项目</strong>：点击弹出搜索窗口（当前为本地历史记录）</li>
+  <li><strong>最近项目</strong>：展示历史项目列表，支持搜索过滤</li>
+  <li><strong>设置齿轮</strong>：右下角齿轮图标，点击弹出：切换日/夜模式、切换中/英文、返回主页</li>
+</ul>
+
+<h3>侧边栏折叠</h3>
+<p>点击展开态右上角的折叠按钮，侧边栏收起为窄条（仅显示 Logo、新建、搜索图标）。再次点击 Logo 展开。折叠/展开时，按钮图标位置固定不变，文字随宽度自然裁切。</p>
+
+<!-- ==================== 9 ==================== -->
+<h2 id="ai">九、AI 硬件助手</h2>
+<p>右下角固定浮动 AI 助手图标，点击打开<strong>侧边抽屉式对话面板</strong>。</p>
+<ul>
+  <li>咨询硬件设计问题</li>
+  <li>让 AI 解释 RTL 代码</li>
+  <li>请求优化设计建议</li>
+  <li>对话支持代码块高亮和复制</li>
+</ul>
+
+<!-- ==================== 10 ==================== -->
+<h2 id="settings">十、顶部 Header 与设置</h2>
+<ul>
+  <li><strong>阶段指示器</strong>：显示当前流水线阶段（NL Spec → IR 建模 → 静态检查 → RTL 生成）</li>
+  <li><strong>模型名称</strong>：显示当前使用的 LLM 模型</li>
+</ul>
+
+<h3>设置面板（侧边栏齿轮）</h3>
+<ul>
+  <li><strong>切换日/夜模式</strong>：全局主题切换，同步浏览器存储</li>
+  <li><strong>切换中/英文</strong>：界面语言文字切换，侧边栏和输入区实时生效</li>
+  <li><strong>返回主页</strong>：回到 Landing 首页，hover 红色警示</li>
+</ul>
+
+<!-- ==================== 11 ==================== -->
+<h2 id="tips">十一、使用技巧</h2>
+
+<h3>写好需求的要点</h3>
+<table>
+  <tr><th>要素</th><th>示例</th></tr>
+  <tr><td>模块功能</td><td>"计数器" / "加法器" / "FIFO" / "AXI 接口"</td></tr>
+  <tr><td>位宽</td><td>"8 位" / "32 位" / "位宽可配置"</td></tr>
+  <tr><td>控制信号</td><td>"带使能 enable 和暂停 pause"</td></tr>
+  <tr><td>复位方式</td><td>"低电平异步复位" / "同步复位"</td></tr>
+  <tr><td>边界行为</td><td>"最大值 255 后回绕到 0" / "溢出时饱和截断"</td></tr>
+</table>
+
+<h3>模型选择</h3>
+<table>
+  <tr><th>场景</th><th>推荐</th></tr>
+  <tr><td>简单组合逻辑</td><td>deepseek-v4 flash / glm-4-flash（便宜够用）</td></tr>
+  <tr><td>时序逻辑 / FSM</td><td>xioamimimo 2.5 Pro / qwen-3.5</td></tr>
+  <tr><td>复杂模块</td><td>deepseek-v4-pro / gpt-5.5（能力强）</td></tr>
+</table>
+
+<h3>快捷键</h3>
+<ul>
+  <li><code>Enter</code> — 发送消息</li>
+  <li><code>Shift+Enter</code> — 输入框内换行</li>
+  <li><code>Ctrl+K</code> — 打开AI硬件助手</li>
+  <li><code>Ctrl+N</code> — 新建项目</li>
+  <li><code>Ctrl+Shift+R</code> — 硬刷新（清除浏览器缓存）</li>
+</ul>
+
+<h2>致读者</h2>
+<p>非常感谢你阅读这份文档！<br>
+由于团队人力与能力有限，目前的内容可能还不够完善，甚至难免存在疏漏或解释不清的地方。我们深知它还有很大的提升空间，因此非常期待听到你的声音。
+<br>如果你在阅读过程中发现了任何错误、表达模糊的地方，或是有了更好的修改建议，欢迎通过以下方式随时联系我们：</p>
+<ul>
+
+  <li><strong>GitHub</strong>：访问 <a href="https://github.com/zowie10/NexusRTL" target="_blank">github.com/zowie10/NexusRTL</a>，提交 Issue 反馈问题或建议</li>
+  <li><strong>邮箱</strong>：发送邮件至<a href="mailto:zhangzowie10@gmail.com" target="_blank">zhangzowie10@gmail.com</a></li>
+<p>每一个反馈对我们都至关重要。我们会持续更新和优化这份文档以及NexusRTL Copilot，努力为你提供更准确、易用的内容。再次感谢你的包容与支持！</p>
+
+
+</main>
+
+</body>
+</html>

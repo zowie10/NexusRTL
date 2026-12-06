@@ -1,15 +1,22 @@
 import { NexusProvider, useNexus } from './context/NexusContext';
-import AuthModal from './components/AuthModal';
+import { SettingsModal } from './components/WorkspaceSettings';
+import { storageRequest } from './data/sessionStorage';
+import DegradeDialog from './components/DegradeDialog';
 import PipelineStepper from './components/PipelineStepper';
 import LeftPanel from './components/LeftPanel';
 import RightPanel from './components/RightPanel';
-import DemoBanner from './components/DemoBanner';
 import ThemeToggle from './components/ThemeToggle';
 import SplashScreen from './components/SplashScreen';
 import ResizeHandle from './components/ResizeHandle';
 import AIChatPanel from './components/AIChatPanel';
-import { Settings, Play, Sparkles } from 'lucide-react';
-import { useState } from 'react';
+import LandingPage from './components/LandingPage';
+import ContactPage from './components/ContactPage';
+import DocsPage from './components/DocsPage';
+import ModelStatus from './components/ModelStatus';
+import Workspace from './components/Workspace';
+import { Sparkles, ArrowLeft, CheckCircle2 } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { providerConfig } from './data/providers';
 
 export default function App() {
   return (
@@ -20,108 +27,165 @@ export default function App() {
 }
 
 function AppContent() {
-  const { state, openSettings, closeSettings, startDemo } = useNexus();
-  const [isBooting, setIsBooting] = useState(true);
+  const { state, sessionReady } = useNexus();
+  const [isBooting, setIsBooting] = useState(false);
+  const [workspaceReady, setWorkspaceReady] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
-  const [leftWidth, setLeftWidth] = useState(40); // 左侧百分比
+  const [leftWidth, setLeftWidth] = useState(40);
+  const [page, setPage] = useState('landing');
+  const [settingsTab, setSettingsTab] = useState(null);
+  const [lang, setLang] = useState(() => localStorage.getItem('nexus_lang') === 'en' ? 'en' : 'zh');
+  const [theme, setTheme] = useState(() => localStorage.getItem('theme') || 'system');
+  const [storageConfig, setStorageConfig] = useState(null);
+  const [storageError, setStorageError] = useState('');
+  const openModels = () => setSettingsTab('models');
 
-  if (isBooting) {
-    return <SplashScreen onDone={() => setIsBooting(false)} />;
-  }
+  useEffect(() => {
+    localStorage.setItem('nexus_lang', lang);
+    document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
+  }, [lang]);
 
-  // 设置弹窗（初始配置 或 手动打开）
-  const showModal = !state.isAuthenticated || state.showSettings;
+  useEffect(() => {
+    localStorage.setItem('theme', theme);
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => document.documentElement.classList.toggle('dark', theme === 'dark' || (theme === 'system' && media.matches));
+    apply();
+    media.addEventListener('change', apply);
+    return () => media.removeEventListener('change', apply);
+  }, [theme]);
 
-  if (showModal) {
-    return (
-      <div className="h-screen w-screen bg-nexus-950 flex flex-col items-center justify-center gap-6">
-        <AuthModal />
-        {!state.isAuthenticated && !state.isDemoMode && (
-          <button onClick={startDemo}
-            className="flex items-center gap-2 px-6 py-3 rounded-xl text-sm font-medium
-                       bg-gradient-to-r from-accent-purple/20 to-accent-blue/20 border border-accent-purple/30
-                       text-accent-blue hover:brightness-125 transition-all">
-            <Play className="w-4 h-4" /> 观看演示（无需 API Key）
-          </button>
-        )}
-        {state.showSettings && (
-          <button onClick={closeSettings}
-            className="text-xs text-nexus-600 hover:text-nexus-400 transition-colors">
-            返回主界面
-          </button>
-        )}
+  useEffect(() => {
+    const shortcut = event => {
+      if (event.defaultPrevented || event.isComposing || event.repeat || event.altKey || !(event.ctrlKey || event.metaKey) || event.key !== ',') return;
+      if (!settingsTab && document.querySelector('dialog:modal')) return;
+      event.preventDefault();
+      setSettingsTab(current => current ? null : 'general');
+    };
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, [settingsTab]);
+
+  const apiUrl = state.apiUrl;
+  const needsStorage = page === 'workspace' || Boolean(settingsTab);
+  useEffect(() => {
+    if (!needsStorage) return;
+    let cancelled = false;
+    storageRequest(apiUrl).then(config => {
+      if (!cancelled) { setStorageConfig(config); setStorageError(''); }
+    }).catch(error => { if (!cancelled) setStorageError(error.message); });
+    return () => { cancelled = true; };
+  }, [apiUrl, needsStorage]);
+
+  const settings = settingsTab && <SettingsModal key={settingsTab} initialTab={settingsTab} lang={lang} onLanguage={setLang} theme={theme} onTheme={setTheme} onClose={() => setSettingsTab(null)} apiUrl={apiUrl} storageConfig={storageConfig} storageError={storageError} onStorageChange={config => { setStorageConfig(config); setStorageError(''); }} />;
+  const hasProviderConfig = providerConfig(state).isAuthenticated;
+
+  useLayoutEffect(() => {
+    if (!isBooting) return;
+    const blockShortcuts = event => {
+      if (!(event.ctrlKey || event.metaKey) || ![',', 'k', 'n'].includes(event.key)) return;
+      event.stopImmediatePropagation();
+    };
+    window.addEventListener('keydown', blockShortcuts, true);
+    return () => window.removeEventListener('keydown', blockShortcuts, true);
+  }, [isBooting]);
+
+  const [skeletonDelay, setSkeletonDelay] = useState(false);
+  const hasBootPlayed = useRef(false);
+  const enterWorkspace = () => {
+    setWorkspaceReady(false);
+    setSkeletonDelay(false);
+    if (!hasBootPlayed.current) {
+      hasBootPlayed.current = true;
+      setIsBooting(true);
+    } else {
+      setIsBooting(false);
+    }
+    setPage('workspace');
+  };
+  const markWorkspaceReady = useCallback(() => setWorkspaceReady(true), []);
+  const finishBoot = useCallback(() => {
+    setIsBooting(false);
+    setSkeletonDelay(true);
+    setTimeout(() => setSkeletonDelay(false), 260);
+  }, []);
+
+  let pageContent;
+  if (page === 'contact') {
+    pageContent = <ContactPage onBack={() => setPage('landing')} />;
+  } else if (page === 'docs') {
+    pageContent = <DocsPage onBack={() => setPage('landing')} />;
+  } else if (page === 'workspace') {
+    pageContent = (
+      <div className={`nexus-workspace-page ${isBooting ? 'is-loading' : skeletonDelay ? 'is-skeleton' : 'is-revealed'}`}>
+        {isBooting || skeletonDelay ? (
+          <div className="nexus-workspace-skeleton" aria-hidden="true">
+            <div className="nexus-workspace-skeleton-bg" />
+            <aside className="sk-sidebar">
+              <div className="sk-sidebar-header"><div className="sk-logo-dot" /><div className="sk-logo-text" /></div>
+              <div className="sk-sidebar-actions">
+                <div className="sk-btn" /><div className="sk-btn" /><div className="sk-btn" />
+              </div>
+              <div className="sk-label" /><div className="sk-row" />
+              <div className="sk-label" /><div className="sk-row" /><div className="sk-row" />
+              <div className="sk-sidebar-footer"><div className="sk-icon-btn" /></div>
+            </aside>
+            <main className="sk-main">
+              <div className="sk-steps">
+                <div className="sk-dot" /><div className="sk-step" />
+                <div className="sk-arrow" /><div className="sk-dot muted" /><div className="sk-step" />
+                <div className="sk-arrow" /><div className="sk-dot muted" /><div className="sk-step" />
+                <div className="sk-arrow" /><div className="sk-dot muted" /><div className="sk-step" />
+              </div>
+              <div className="sk-center">
+                <div className="sk-icon" />
+                <div className="sk-title" />
+                <div className="sk-subtitle" />
+                <div className="sk-input" />
+                <div className="sk-toolbar">
+                  <div className="sk-chip" /><div className="sk-chip wide" /><div className="sk-chip" /><div className="sk-chip sm" />
+                </div>
+                <div className="sk-example" /><div className="sk-example" /><div className="sk-example" />
+              </div>
+            </main>
+          </div>
+        ) : null}
+        <div className="nexus-workspace-content" inert={isBooting || skeletonDelay}>
+          <Workspace lang={lang} theme={theme} storageConfig={storageConfig} storageError={storageError} onOpenSettings={(tab = 'general') => setSettingsTab(typeof tab === 'string' ? tab : 'general')} onConfigAPI={openModels} onHome={() => setPage('landing')} onReady={markWorkspaceReady} />
+          <DegradeDialog />
+        </div>
+        {isBooting ? <div className="nexus-page-loader" aria-hidden="true" /> : settings}
       </div>
+    );
+  } else {
+    pageContent = (
+      <>
+        <LandingPage
+          onEnterApp={() => {
+            if (hasProviderConfig) {
+              enterWorkspace();
+            } else {
+              openModels();
+            }
+          }}
+          onConfigAPI={openModels}
+          lang={lang}
+          onLanguage={setLang}
+          onContact={() => setPage('contact')}
+          onDocs={() => setPage('docs')}
+          isAuthenticated={hasProviderConfig}
+          modelName={state.llmModelName}
+        />
+
+        {settings}
+        <DegradeDialog />
+      </>
     );
   }
 
   return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden bg-nexus-950">
-      {/* 动态极光背景 */}
-      <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden">
-        <div className="absolute w-[900px] h-[900px] rounded-full bg-blue-500/25 blur-[100px]"
-          style={{top:'-25%',left:'-15%',animation:'drift 10s ease-in-out infinite'}} />
-        <div className="absolute w-[800px] h-[800px] rounded-full bg-purple-500/25 blur-[100px]"
-          style={{bottom:'-20%',right:'-15%',animation:'drift 12s ease-in-out 2s infinite reverse'}} />
-        <div className="absolute w-[700px] h-[700px] rounded-full bg-cyan-400/20 blur-[90px]"
-          style={{top:'30%',left:'55%',animation:'drift 11s ease-in-out 5s infinite'}} />
-        <div className="absolute w-[600px] h-[600px] rounded-full bg-amber-400/20 blur-[90px]"
-          style={{top:'55%',left:'5%',animation:'drift 14s ease-in-out 3s infinite reverse'}} />
-        {/* 中小光球 */}
-        <div className="absolute w-[350px] h-[350px] rounded-full bg-indigo-400/15 blur-[60px]"
-          style={{top:'10%',left:'40%',animation:'drift 8s ease-in-out 1s infinite'}} />
-        <div className="absolute w-[300px] h-[300px] rounded-full bg-rose-400/15 blur-[55px]"
-          style={{bottom:'8%',left:'25%',animation:'drift 9s ease-in-out 4s infinite reverse'}} />
-        <div className="absolute w-[250px] h-[250px] rounded-full bg-emerald-400/12 blur-[50px]"
-          style={{top:'45%',right:'8%',animation:'drift 7s ease-in-out 6s infinite'}} />
-        {/* 光点粒子 */}
-        <div className="absolute w-[6px] h-[6px] rounded-full bg-blue-300/60" style={{top:'15%',left:'70%',animation:'float 5s ease-in-out infinite'}} />
-        <div className="absolute w-[4px] h-[4px] rounded-full bg-purple-300/60" style={{top:'75%',left:'18%',animation:'float 6s ease-in-out 2s infinite'}} />
-        <div className="absolute w-[4px] h-[4px] rounded-full bg-cyan-300/50" style={{top:'35%',left:'82%',animation:'float 4s ease-in-out 3s infinite'}} />
-        <div className="absolute w-[5px] h-[5px] rounded-full bg-amber-300/50" style={{top:'65%',left:'72%',animation:'float 7s ease-in-out 1s infinite'}} />
-        <div className="absolute w-[3px] h-[3px] rounded-full bg-rose-300/45" style={{top:'48%',left:'8%',animation:'float 5.5s ease-in-out 4s infinite'}} />
-        <div className="absolute w-[3px] h-[3px] rounded-full bg-indigo-300/50" style={{top:'80%',left:'55%',animation:'float 6.5s ease-in-out 2.5s infinite'}} />
-        <div className="absolute w-[2px] h-[2px] rounded-full bg-white/40" style={{top:'22%',left:'42%',animation:'float 4.5s ease-in-out 5s infinite'}} />
-        <div className="absolute w-[2px] h-[2px] rounded-full bg-white/35" style={{top:'58%',left:'35%',animation:'float 5.8s ease-in-out 3.5s infinite'}} />
-      </div>
-      {/* 演示模式进度条 */}
-      <DemoBanner />
-
-      {/* 顶部状态条 */}
-      <div className="flex items-center border-b border-nexus-800">
-        <div className="flex-1">
-          <PipelineStepper />
-        </div>
-        <ThemeToggle />
-        <button onClick={() => setChatOpen(!chatOpen)}
-          className={`px-3 py-2 transition-colors ${chatOpen ? 'text-accent-blue' : 'text-nexus-600 hover:text-nexus-400'}`}
-          title="AI 助手">
-          <Sparkles className="w-4 h-4" />
-        </button>
-        <button onClick={openSettings}
-          className="px-3 py-2 text-nexus-600 hover:text-nexus-400 transition-colors"
-          title="修改 API 配置">
-          <Settings className="w-4 h-4" />
-        </button>
-      </div>
-
-      {/* 主内容区 */}
-      <div className="flex-1 flex overflow-hidden">
-        <div style={{ width: `${leftWidth}%`, minWidth: 300, maxWidth: 600 }} className="h-full">
-          <LeftPanel />
-        </div>
-        <ResizeHandle direction="horizontal" onResize={(dx) => {
-          setLeftWidth(prev => {
-            const containerWidth = window.innerWidth;
-            const newPercent = prev + (dx / containerWidth) * 100;
-            return Math.max(25, Math.min(55, newPercent));
-          });
-        }} />
-        <div className="flex-1 h-full">
-          <RightPanel />
-        </div>
-      </div>
-      {/* AI Chat 面板 */}
-      <AIChatPanel open={chatOpen} onClose={() => setChatOpen(false)} />
-    </div>
+    <>
+      {pageContent}
+      {page === 'workspace' && isBooting && <SplashScreen ready={sessionReady && workspaceReady} onDone={finishBoot} />}
+    </>
   );
 }

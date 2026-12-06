@@ -1,19 +1,53 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useNexus } from '../context/NexusContext';
-import { X, Send, Copy, Check, Bot, User, Sparkles, Loader2 } from 'lucide-react';
+import { X, Send, Copy, Check, Sparkles, Loader2, Square, Trash2 } from 'lucide-react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import './AIChatPanel.css';
+import ProviderModelPicker from './ProviderModelPicker';
 
-export default function AIChatPanel({ open, onClose }) {
-  const { state } = useNexus();
-  const [messages, setMessages] = useState([
-    { id: 'c0', role: 'assistant', content: '你好！我是 NexusRTL AI 助手。我可以帮你解答硬件设计问题、解释 RTL 代码、优化设计思路。请随时提问。' }
-  ]);
-  const [input, setInput] = useState('');
+const INITIAL_MESSAGES = [{ id: 'c0', role: 'assistant', content: '你好！我是 NexusRTL AI 助手。我可以帮你解答硬件设计问题、解释 RTL 代码、优化设计思路。请随时提问。' }];
+
+const ENGLISH_GREETING = 'Hi! I’m the NexusRTL AI assistant. Ask me about hardware design, RTL code, or ways to improve your design.';
+
+export default function AIChatPanel({ open, onClose, onConfigure, lang = 'zh' }) {
+  const en = lang === 'en';
+  const { state, providers, activeProviderId, setWorkspaceUI, sessionFetch, isSessionVisible: isSessionCurrent } = useNexus();
+  const messages = state.workspaceUI?.assistantMessages || INITIAL_MESSAGES;
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  const setMessages = useCallback(value => { if (!isSessionCurrent()) return; messagesRef.current = typeof value === 'function' ? value(messagesRef.current) : value; setWorkspaceUI({ assistantMessages: messagesRef.current }); }, [isSessionCurrent, setWorkspaceUI]);
+  const input = state.workspaceUI?.assistantInput || '';
+  const setInput = useCallback(value => setWorkspaceUI({ assistantInput: value }), [setWorkspaceUI]);
   const [loading, setLoading] = useState(false);
   const [copiedId, setCopiedId] = useState(null);
   const bottomRef = useRef(null);
-  const inputRef = useRef(null);
+  const abortRef = useRef(null);
 
-  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
+  // Independent model selection: defaults to workspace model, never mutates workspace/design model.
+  const assistantOverride = state.workspaceUI?.assistantModel || null;
+  const overrideProvider = assistantOverride ? providers.find(p => p.id === assistantOverride.providerId) : null;
+  const hasValidOverride = Boolean(overrideProvider?.apiUrl && overrideProvider?.apiKey && overrideProvider?.models?.includes(assistantOverride?.model));
+  const workspaceProvider = providers.find(p => p.id === activeProviderId);
+  const effectiveProvider = hasValidOverride ? overrideProvider : workspaceProvider;
+  const effectiveProviderId = hasValidOverride ? overrideProvider.id : activeProviderId;
+  const effectiveModel = hasValidOverride ? assistantOverride.model : state.llmModelName;
+  const effectiveApiUrl = effectiveProvider?.apiUrl || state.llmApiUrl;
+  const effectiveApiKey = effectiveProvider?.apiKey || state.llmApiKey;
+  const effectiveApiProtocol = effectiveProvider?.apiProtocol || state.llmApiProtocol;
+
+  useEffect(() => {
+    const list = bottomRef.current?.parentElement;
+    if (open && list) list.scrollTo({ top: list.scrollHeight, behavior: 'smooth' });
+  }, [messages, open]);
+
+  useEffect(() => () => { abortRef.current?.abort(); }, []);
+
+  const stopGenerating = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setLoading(false);
+  }, []);
 
   const send = useCallback(async () => {
     const text = input.trim();
@@ -26,14 +60,21 @@ export default function AIChatPanel({ open, onClose }) {
     const aiMsg = { id: 'a' + Date.now(), role: 'assistant', content: '' };
     setMessages(prev => [...prev, aiMsg]);
 
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     try {
-      const res = await fetch(`${state.apiUrl}/chat`, {
+      const res = await sessionFetch(`${state.apiUrl}/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
-          api_url: state.llmApiUrl, api_key: state.llmApiKey,
-          model_name: state.llmModelName,
-          messages: [...messages, userMsg].map(m => ({ role: m.role, content: m.content })),
+          api_url: effectiveApiUrl, api_key: effectiveApiKey,
+          model_name: effectiveModel, api_protocol: effectiveApiProtocol,
+          messages: [
+            { role: 'system', content: 'Reply in the language of the latest user question. Use Chinese for a Chinese question and English for an English question. Preserve code and technical identifiers as written.' },
+            ...[...messages, userMsg].filter(m => m.id !== 'c0' && !m.failed).map(m => ({ role: m.role, content: m.content })),
+          ],
         }),
       });
       const reader = res.body.getReader();
@@ -41,6 +82,7 @@ export default function AIChatPanel({ open, onClose }) {
       let fullContent = '';
       while (true) {
         const { done, value } = await reader.read();
+        if (!isSessionCurrent()) return;
         if (done) break;
         const text = decoder.decode(value, { stream: true });
         const lines = text.split('\n');
@@ -60,98 +102,154 @@ export default function AIChatPanel({ open, onClose }) {
               if (chunk.error) {
                 fullContent += '\n❌ ' + chunk.error;
               }
-            } catch {}
+            } catch { continue; }
           }
         }
       }
-    } catch (e) {
-      setMessages(prev => {
-        const updated = [...prev];
-        updated[updated.length - 1].content = '❌ 请求失败: ' + (e.message || '');
-        return updated;
-      });
+    } catch (err) {
+      if (err?.name === 'AbortError') {
+        setMessages(prev => {
+          const updated = [...prev];
+          const last = updated.at(-1);
+          if (last && !last.content) {
+            updated[updated.length - 1] = { ...last, content: en ? 'Stopped.' : '已暂停生成。' };
+          }
+          return updated;
+        });
+      } else {
+        setMessages(prev => {
+          const updated = [...prev];
+          updated[updated.length - 1] = { ...updated.at(-1), failed: true };
+          return updated;
+        });
+      }
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
+      setLoading(false);
     }
-    setLoading(false);
-  }, [input, loading, messages, state.apiUrl, state.llmApiUrl, state.llmApiKey, state.llmModelName]);
+  }, [input, loading, messages, state.apiUrl, effectiveApiUrl, effectiveApiKey, effectiveModel, effectiveApiProtocol, isSessionCurrent, sessionFetch, setInput, setMessages, en]);
 
   const handleKeyDown = e => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
   };
-  const copyCode = async (text) => { await navigator.clipboard.writeText(text); setCopiedId(text.slice(0,20)); setTimeout(() => setCopiedId(null), 2000); };
+  const copyCode = async (text) => { await navigator.clipboard.writeText(text); setCopiedId(text); setTimeout(() => setCopiedId(null), 2000); };
 
-  const renderContent = (text) => {
-    const parts = text.split(/(```[\s\S]*?```)/g);
-    return parts.map((part, i) => {
-      if (part.startsWith('```')) {
-        const code = part.replace(/```\w*\n?/g, '').replace(/```$/, '');
-        const lang = part.match(/```(\w+)/)?.[1] || '';
-        return (
-          <div key={i} className="relative my-2 rounded-lg bg-nexus-800/50 border border-nexus-700 overflow-hidden">
-            <div className="flex items-center justify-between px-3 py-1.5 border-b border-nexus-700">
-              <span className="text-xs text-nexus-500">{lang || 'code'}</span>
-              <button onClick={() => copyCode(code)} className="text-xs text-nexus-500 hover:text-nexus-300 flex items-center gap-1">
-                {copiedId === code.slice(0,20) ? <Check className="w-3 h-3 text-accent-green" /> : <Copy className="w-3 h-3" />}
-                {copiedId === code.slice(0,20) ? '已复制' : '复制'}
-              </button>
-            </div>
-            <pre className="p-3 overflow-x-auto"><code className="font-rtl text-xs">{code}</code></pre>
+  const markdownComponents = {
+    a: ({ href, title, children }) => (
+      <a href={href} title={title} target="_blank" rel="noopener noreferrer">{children}</a>
+    ),
+    table: ({ children }) => (
+      <div className="ai-chat-table-scroll" tabIndex={0} role="region" aria-label={en ? 'Scrollable table' : '表格，可横向滚动'}>
+        <table>{children}</table>
+      </div>
+    ),
+    pre: ({ children }) => {
+      const code = String(children.props.children ?? '');
+      const language = children.props.className?.replace(/^language-/, '') || 'code';
+      return (
+        <div className="ai-chat-code-block">
+          <div className="ai-chat-code-header">
+            <span>{language}</span>
+            <button type="button" onClick={() => copyCode(code)} aria-label={en ? 'Copy code' : '复制代码'}>
+              {copiedId === code ? <Check className="w-3 h-3 text-accent-green" /> : <Copy className="w-3 h-3" />}
+              {copiedId === code ? (en ? 'Copied' : '已复制') : (en ? 'Copy' : '复制')}
+            </button>
           </div>
-        );
-      }
-      return <span key={i} className="whitespace-pre-wrap">{part}</span>;
-    });
+          <pre tabIndex={0} aria-label={en ? 'Scrollable code' : '代码，可横向滚动'}>{children}</pre>
+        </div>
+      );
+    },
   };
 
   return (
     <>
       {/* 遮罩层 */}
-      <div className={`fixed inset-0 z-40 bg-black/30 backdrop-blur-sm transition-opacity duration-300 ${open ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
+      <div className={`fixed inset-0 z-40 bg-slate-950/20 backdrop-blur-[2px] transition-opacity duration-300 ${open ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
         onClick={onClose} />
       {/* 抽屉面板 */}
-      <div className={`fixed top-0 right-0 z-50 h-full w-[420px] max-w-[90vw] flex flex-col
-        bg-nexus-900/90 dark:bg-nexus-900/90 backdrop-blur-xl border-l border-nexus-700/50 shadow-2xl
-        transition-all duration-400 ease-[cubic-bezier(0.16,1,0.3,1)]
+      <div className={`ai-chat-drawer fixed top-0 right-0 z-50 h-full w-[440px] max-w-[92vw] flex flex-col
+        transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]
         ${open ? 'translate-x-0 opacity-100' : 'translate-x-full opacity-0 pointer-events-none'}`}>
         {/* 头部 */}
-        <div className="flex items-center gap-3 px-5 py-4 border-b border-nexus-700/50 shrink-0">
-          <Sparkles className="w-5 h-5 text-accent-blue" />
-          <span className="text-sm font-semibold text-nexus-200 flex-1">NexusRTL AI 助手</span>
-          <span className="text-xs text-nexus-500 mr-2">{state.llmModelName}</span>
-          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-nexus-800 text-nexus-500 hover:text-nexus-300 transition-colors">
-            <X className="w-4 h-4" />
-          </button>
+        <div className="ai-chat-header shrink-0">
+          <div className="ai-chat-title-group">
+            <span className="ai-chat-logo-badge"><Sparkles className="w-4 h-4" /></span>
+            <div className="min-w-0">
+              <div className="ai-chat-title">{en ? 'NexusRTL AI Assistant' : 'NexusRTL AI 助手'}</div>
+              <div className="ai-chat-subtitle">{effectiveModel || (en ? 'No model' : '未配置模型')}</div>
+            </div>
+          </div>
+          <div className="flex items-center gap-1">
+            {messages.length > 1 && (
+              <button type="button" onClick={() => { stopGenerating(); setMessages(INITIAL_MESSAGES); }}
+                className="ai-chat-icon-btn" title={en ? 'Clear chat' : '清空对话'} aria-label={en ? 'Clear chat' : '清空对话'}>
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
+            <button type="button" onClick={onClose} className="ai-chat-icon-btn" aria-label={en ? 'Close' : '关闭'}>
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* 消息区 */}
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
           {messages.map(m => (
-            <div key={m.id} className={`flex gap-3 ${m.role === 'user' ? 'flex-row-reverse' : ''}`}>
-              <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${m.role === 'user' ? 'bg-accent-purple/20' : 'bg-accent-blue/20'}`}>
-                {m.role === 'user' ? <User className="w-3.5 h-3.5 text-accent-purple" /> : <Bot className="w-3.5 h-3.5 text-accent-blue" />}
+            m.role === 'user' ? (
+              <div key={m.id} className="flex justify-end">
+                <div className="ai-chat-bubble-user">
+                  <span className="ai-chat-user-text">{m.content}</span>
+                </div>
               </div>
-              <div className={`flex-1 min-w-0 rounded-xl px-4 py-3 text-sm ${m.role === 'user' ? 'bg-accent-blue/10 text-nexus-200' : 'bg-nexus-800/50 text-nexus-300'}`}>
-                {renderContent(m.content)}
-                {m.role === 'assistant' && m.id === messages[messages.length-1]?.id && loading && (
-                  <Loader2 className="w-3 h-3 text-accent-blue animate-spin mt-1" />
-                )}
+            ) : (
+              <div key={m.id} className="flex items-start gap-2.5">
+                <span className="ai-chat-avatar"><Sparkles className="w-3.5 h-3.5" /></span>
+                <div className="ai-chat-bubble-assistant">
+                  <div className="ai-chat-markdown">
+                    <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={markdownComponents}>
+                      {m.failed ? (en ? 'Request failed. Please try again.' : '请求失败，请重试。') : m.id === 'c0' && en ? ENGLISH_GREETING : m.content}
+                    </ReactMarkdown>
+                  </div>
+                  {m.id === messages[messages.length - 1]?.id && loading && (
+                    <div className="flex items-center gap-1.5 mt-2 text-xs text-slate-400">
+                      <Loader2 className="w-3 h-3 text-blue-500 animate-spin" />
+                      <span>{en ? 'Thinking…' : '思考中…'}</span>
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
+            )
           ))}
           <div ref={bottomRef} />
         </div>
 
-        {/* 输入区 */}
-        <div className="px-5 py-4 border-t border-nexus-700/50 shrink-0">
-          <div className="flex gap-2">
+        {/* 底部悬浮输入框 */}
+        <div className="ai-chat-footer shrink-0">
+          <div className="ai-chat-composer">
             <textarea value={input} onChange={e => setInput(e.target.value)} onKeyDown={handleKeyDown}
-              placeholder="输入问题...  Enter 发送 / Shift+Enter 换行"
+              placeholder={en ? 'Ask about RTL, timing, or circuit design…' : '询问硬件设计、RTL 代码或优化思路…'}
               rows={2}
-              className="flex-1 px-4 py-2.5 bg-nexus-800 border border-nexus-700 rounded-xl text-nexus-200 placeholder-nexus-600 text-sm resize-none
-                         focus:border-accent-blue focus:outline-none transition-all" />
-            <button onClick={send} disabled={!input.trim() || loading}
-              className="px-4 py-2.5 rounded-xl bg-accent-blue/20 text-accent-blue hover:bg-accent-blue/30 disabled:opacity-30 transition-all shrink-0 self-end">
-              <Send className="w-4 h-4" />
-            </button>
+              className="ai-chat-textarea" />
+            <div className="ai-chat-composer-bar">
+              <ProviderModelPicker
+                standalone
+                lang={lang}
+                selectedProviderId={effectiveProviderId}
+                selectedModel={effectiveModel}
+                onSelect={(providerId, model) => setWorkspaceUI({ assistantModel: { providerId, model } })}
+                onConfigure={onConfigure}
+                disabled={loading}
+              />
+              {loading ? (
+                <button type="button" onClick={stopGenerating} className="ws-stop-btn" aria-label={en ? 'Stop' : '暂停生成'} title={en ? 'Stop' : '暂停生成'}>
+                  <Square className="w-3.5 h-3.5" fill="currentColor" />
+                </button>
+              ) : (
+                <button type="button" onClick={send} disabled={!input.trim()} className="ws-send-btn" aria-label={en ? 'Send' : '发送'}>
+                  <Send className="w-3.5 h-3.5 -translate-x-[0.5px] translate-y-[0.5px]" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>

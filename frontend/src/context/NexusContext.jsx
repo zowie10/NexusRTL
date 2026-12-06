@@ -1,4 +1,12 @@
-import { createContext, useContext, useReducer, useCallback } from 'react';
+import { createContext, useContext, useReducer, useCallback, useRef, useState, useEffect } from 'react';
+import { readSessions, writeSessions, newSession, resolveActiveSession, sessionWithUsageName } from '../data/designSessions.js';
+import { loadProjectHistory } from '../data/projectHistory.js';
+import { ActionTypes, nexusReducer, resolveDesignModelConfig } from './nexusReducer.js';
+import { generationId, saveBundle } from '../data/sessionStorage';
+import { createSessionRuntimeStore } from './sessionRuntime.js';
+import { consumeRTLStream } from './rtlStream.js';
+import { loadProviders, persistProviders, upsertProvider, selectProvider, deleteProvider } from '../data/providers.js';
+import { notifyTaskFinished } from '../data/notifications.js';
 import {
   frontendToBackendIR,
   backendToFrontendIR,
@@ -7,15 +15,32 @@ import {
 
 // ============ 初始状态 ============
 
+function resolveDefaultApiUrl() {
+  const saved = localStorage.getItem('api_url');
+  const isLocalHost = typeof window !== 'undefined' && ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname);
+  if (saved) {
+    if (!isLocalHost && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(saved)) {
+      return '/api';
+    }
+    return saved;
+  }
+  if (typeof window !== 'undefined') {
+    if (isLocalHost && ['5173', '5174', '5175', '3000'].includes(window.location.port)) {
+      return 'http://localhost:8080/api';
+    }
+    return '/api';
+  }
+  return 'http://localhost:8080/api';
+}
+
 const initialState = {
   // 鉴权
   isAuthenticated: false,
-  apiUrl: localStorage.getItem('api_url') || 'http://localhost:8080/api',
+  apiUrl: resolveDefaultApiUrl(),
 
   // BYOK 模式 — LLM API 配置
-  llmApiUrl: localStorage.getItem('llm_api_url') || 'https://api.deepseek.com/v1',
-  llmApiKey: localStorage.getItem('llm_api_key') || '',
-  llmModelName: localStorage.getItem('llm_model_name') || 'deepseek-chat',
+  providers: [], activeProviderId: null,
+  llmApiUrl: '', llmApiKey: '', llmModelName: '', llmApiProtocol: 'chat_completions',
 
   // 流水线阶段 (1-4)
   currentStage: 1,
@@ -35,6 +60,11 @@ const initialState = {
 
   // 四维度 IR 数据（初始为空，由 API 返回填充）
   interfaceDefs: [],
+  backendIR: null,
+  lastIRFix: null,
+  irRevision: 0,
+  checkedRevision: null,
+  checkStatus: 'unchecked',
   timingFSM: [],
   controlDataFlow: [],
   constraints: [],
@@ -75,315 +105,112 @@ const initialState = {
   showSettings: false,
   // 演示模式
   isDemoMode: false,
+  // 降级弹窗（Phase 2 超时）
+  degradeDialog: null,  // { interfaceDefs, constraints, text } 或 null
+  // 方式 B 保留的端口（换模型后继续生成用）
+  pendingPhase2: null,  // { interfaceDefs, constraints, text } 或 null
 };
 
 // ============ Action 类型 ============
 
-const ActionTypes = {
-  // 鉴权
-  SET_AUTH: 'SET_AUTH',
-  SET_LLM_CONFIG: 'SET_LLM_CONFIG',
-
-  // 流水线
-  SET_STAGE: 'SET_STAGE',
-
-  // 对话
-  SET_NL_INPUT: 'SET_NL_INPUT',
-  ADD_MESSAGE: 'ADD_MESSAGE',
-  SET_CHAT_INPUT: 'SET_CHAT_INPUT',
-
-  // IR 完整替换 (从 API 返回)
-  SET_IR_DATA: 'SET_IR_DATA',
-
-  // IR 修复应用（带高亮）
-  APPLY_IR_FIX: 'APPLY_IR_FIX',
-
-  // 缺陷
-  SET_DEFECTS: 'SET_DEFECTS',
-  RESOLVE_DEFECT: 'RESOLVE_DEFECT',
-  IGNORE_DEFECT: 'IGNORE_DEFECT',
-
-  // RTL
-  SET_RTL_CODE: 'SET_RTL_CODE',
-  APPEND_RTL_CODE: 'APPEND_RTL_CODE',
-  SET_HAS_GENERATED_RTL: 'SET_HAS_GENERATED_RTL',
-
-  // 锁定
-  SET_GENERATE_LOCKED: 'SET_GENERATE_LOCKED',
-
-  // 处理状态
-  SET_PROCESSING: 'SET_PROCESSING',
-
-  // 撤销
-  SAVE_IR_SNAPSHOT: 'SAVE_IR_SNAPSHOT',
-  RESTORE_IR_SNAPSHOT: 'RESTORE_IR_SNAPSHOT',
-  UNDO_RESOLVE: 'UNDO_RESOLVE',
-};
-
-// ============ Reducer ============
-
-// ============ Reducer ============
-
-/** 比较新旧 IR，返回变更的行+字段映射 { rowId: { field: [old, new] } } */
-function _computeFieldDiff(oldState, newIR) {
-  const diff = {};
-
-  function compareRows(oldRows, newRows, fields) {
-    (newRows || []).forEach(ni => {
-      const oi = (oldRows || []).find(o => o.id === ni.id);
-      if (!oi) { diff[ni.id] = { _new: ['', '新增'] }; return; }
-      fields.forEach(k => {
-        const oldV = String(oi[k] ?? '');
-        const newV = String(ni[k] ?? '');
-        if (oldV !== newV) {
-          diff[ni.id] = diff[ni.id] || {};
-          diff[ni.id][k] = [oldV, newV];
-        }
-      });
-    });
-  }
-
-  const old = oldState;
-  compareRows(old.interfaceDefs, newIR.interfaceDefs, ['signalName','bitWidth','direction','cdc']);
-  compareRows(old.timingFSM, newIR.timingFSM, ['pipelineStages','stateTransition','condition']);
-  compareRows(old.controlDataFlow, newIR.controlDataFlow, ['triggerSource','logicExpr','dataPath']);
-  compareRows(old.constraints, newIR.constraints, ['overflowHandling','resetValue','edgeCase']);
-
-  return diff;
-}
-
-function nexusReducer(state, action) {
-  switch (action.type) {
-    // 鉴权
-    case ActionTypes.SET_AUTH:
-      return {
-        ...state,
-        isAuthenticated: action.payload,
-        showSettings: false,
-        isDemoMode: false,
-        // 退出演示模式时清空演示数据
-        messages: state.isDemoMode ? [{ id:'msg-0',role:'system',content:'欢迎使用 NexusRTL — 结构化硬件自动化设计平台。请输入您的硬件设计需求，AI 将引导您完成从自然语言到 RTL 代码的全流程。',timestamp:Date.now() }] : state.messages,
-        interfaceDefs: state.isDemoMode ? [] : state.interfaceDefs,
-        timingFSM: state.isDemoMode ? [] : state.timingFSM,
-        controlDataFlow: state.isDemoMode ? [] : state.controlDataFlow,
-        constraints: state.isDemoMode ? [] : state.constraints,
-        defects: state.isDemoMode ? [] : state.defects,
-        rtlCode: state.isDemoMode ? '' : state.rtlCode,
-        hasGeneratedRTL: state.isDemoMode ? false : state.hasGeneratedRTL,
-        currentStage: state.isDemoMode ? 1 : state.currentStage,
-      };
-
-    case ActionTypes.SET_LLM_CONFIG:
-      return {
-        ...state,
-        apiUrl: action.payload.apiUrl || state.apiUrl,
-        llmApiUrl: action.payload.llmApiUrl || state.llmApiUrl,
-        llmApiKey: action.payload.llmApiKey || state.llmApiKey,
-        llmModelName: action.payload.llmModelName || state.llmModelName,
-      };
-
-    // 流水线
-    case ActionTypes.SET_STAGE:
-      return { ...state, currentStage: action.payload };
-
-    // 对话
-    case ActionTypes.SET_NL_INPUT:
-      return { ...state, nlInput: action.payload };
-
-    case ActionTypes.ADD_MESSAGE:
-      return { ...state, messages: [...state.messages, action.payload] };
-
-    case ActionTypes.SET_CHAT_INPUT:
-      return { ...state, chatInput: action.payload };
-
-    // IR 完整替换
-    case ActionTypes.SET_IR_DATA:
-      return {
-        ...state,
-        interfaceDefs: action.payload.interfaceDefs,
-        timingFSM: action.payload.timingFSM,
-        controlDataFlow: action.payload.controlDataFlow,
-        constraints: action.payload.constraints,
-        notes: action.payload.notes,
-        exceptionLogic: action.payload.exceptionLogic,
-      };
-
-    case ActionTypes.APPLY_IR_FIX: {
-      // 自动保存快照供撤销（含缺陷）
-      const snapshot = {
-        interfaceDefs: state.interfaceDefs,
-        timingFSM: state.timingFSM,
-        controlDataFlow: state.controlDataFlow,
-        constraints: state.constraints,
-        notes: state.notes,
-        exceptionLogic: state.exceptionLogic,
-        defects: state.defects,
-      };
-      const diff = _computeFieldDiff(state, action.payload);
-      return {
-        ...state,
-        interfaceDefs: action.payload.interfaceDefs,
-        timingFSM: action.payload.timingFSM,
-        controlDataFlow: action.payload.controlDataFlow,
-        constraints: action.payload.constraints,
-        notes: action.payload.notes,
-        exceptionLogic: action.payload.exceptionLogic,
-        highlightedCells: diff,
-        irSnapshotBeforeFix: snapshot,
-        showUndoBar: true,
-      };
-    }
-
-    // IR 逐字段编辑
-    case 'UPDATE_INTERFACE':
-      return { ...state, interfaceDefs: state.interfaceDefs.map(item =>
-        item.id === action.payload.id ? { ...item, ...action.payload.fields } : item
-      )};
-    case 'UPDATE_TIMING_FSM':
-      return { ...state, timingFSM: state.timingFSM.map(item =>
-        item.id === action.payload.id ? { ...item, ...action.payload.fields } : item
-      )};
-    case 'UPDATE_CONTROL_DATA':
-      return { ...state, controlDataFlow: state.controlDataFlow.map(item =>
-        item.id === action.payload.id ? { ...item, ...action.payload.fields } : item
-      )};
-    case 'UPDATE_CONSTRAINT':
-      return { ...state, constraints: state.constraints.map(item =>
-        item.id === action.payload.id ? { ...item, ...action.payload.fields } : item
-      )};
-    case 'SET_NOTES':
-      return { ...state, notes: action.payload };
-    case 'SET_EXCEPTION_LOGIC':
-      return { ...state, exceptionLogic: action.payload };
-
-    // 缺陷
-    case ActionTypes.SET_DEFECTS: {
-      const defects = action.payload;
-      const hasFatal = defects.some(d => d.type === 'fatal' && !d.ignored && !d.resolved);
-      return { ...state, defects, generateLocked: hasFatal };
-    }
-
-    case ActionTypes.RESOLVE_DEFECT: {
-      const updated = state.defects.map(d =>
-        d.id === action.payload ? { ...d, resolved: true } : d
-      );
-      const hasFatal = updated.some(d => d.type === 'fatal' && !d.ignored && !d.resolved);
-      return { ...state, defects: updated, generateLocked: hasFatal };
-    }
-
-    case ActionTypes.IGNORE_DEFECT: {
-      const updated = state.defects.map(d =>
-        d.id === action.payload && d.type === 'warning' ? { ...d, ignored: !d.ignored } : d
-      );
-      return { ...state, defects: updated };
-    }
-
-    // RTL
-    case ActionTypes.SET_RTL_CODE:
-      return { ...state, rtlCode: action.payload };
-
-    case ActionTypes.APPEND_RTL_CODE:
-      return { ...state, rtlCode: state.rtlCode + action.payload };
-
-    case ActionTypes.SET_HAS_GENERATED_RTL:
-      return { ...state, hasGeneratedRTL: action.payload };
-
-    case 'SET_TB_CODE':
-      return { ...state, tbCode: action.payload };
-    case 'SET_SIM_OUTPUT':
-      return { ...state, simOutput: action.payload };
-    case 'SET_SIM_RUNNING':
-      return { ...state, simRunning: action.payload };
-    case 'SET_WAVEFORM':
-      return { ...state, waveformUrl: action.payload };
-
-    // 锁定
-    case ActionTypes.SET_GENERATE_LOCKED:
-      return { ...state, generateLocked: action.payload };
-
-    // 处理状态
-    case ActionTypes.SET_PROCESSING:
-      return { ...state, isProcessing: action.payload };
-
-    // 撤销快照
-    case ActionTypes.SAVE_IR_SNAPSHOT:
-      return { ...state, irSnapshotBeforeFix: action.payload, showUndoBar: true };
-    case ActionTypes.RESTORE_IR_SNAPSHOT:
-      if (!state.irSnapshotBeforeFix) return state;
-      const restoredDefects = state.irSnapshotBeforeFix.defects || state.defects;
-      const hasFatal = restoredDefects.some(d => d.type === 'fatal' && !d.ignored && !d.resolved);
-      return {
-        ...state,
-        interfaceDefs: state.irSnapshotBeforeFix.interfaceDefs,
-        timingFSM: state.irSnapshotBeforeFix.timingFSM,
-        controlDataFlow: state.irSnapshotBeforeFix.controlDataFlow,
-        constraints: state.irSnapshotBeforeFix.constraints,
-        notes: state.irSnapshotBeforeFix.notes,
-        exceptionLogic: state.irSnapshotBeforeFix.exceptionLogic,
-        defects: restoredDefects,
-        generateLocked: hasFatal,
-        irSnapshotBeforeFix: null,
-        showUndoBar: false,
-      };
-
-    case ActionTypes.UNDO_RESOLVE: {
-      const updated = state.defects.map(d =>
-        d.id === action.payload ? { ...d, resolved: false } : d
-      );
-      const hasFatal = updated.some(d => d.type === 'fatal' && !d.ignored && !d.resolved);
-      // 同时恢复 IR 快照
-      const restore = state.irSnapshotBeforeFix || {};
-      return {
-        ...state,
-        defects: updated,
-        generateLocked: hasFatal,
-        interfaceDefs: restore.interfaceDefs || state.interfaceDefs,
-        timingFSM: restore.timingFSM || state.timingFSM,
-        controlDataFlow: restore.controlDataFlow || state.controlDataFlow,
-        constraints: restore.constraints || state.constraints,
-        notes: restore.notes ?? state.notes,
-        exceptionLogic: restore.exceptionLogic ?? state.exceptionLogic,
-        irSnapshotBeforeFix: null,
-        showUndoBar: false,
-      };
-    }
-
-    case 'SET_FOCUS_DEFECT':
-      return { ...state, focusDefectId: action.payload };
-
-    case 'SET_ACTIVE_TAB':
-      return { ...state, activeTab: action.payload };
-
-    case 'OPEN_SETTINGS':
-      return { ...state, showSettings: true };
-    case 'CLOSE_SETTINGS':
-      return { ...state, showSettings: false };
-    case 'START_DEMO':
-      return { ...state, isDemoMode: true, isAuthenticated: true, showSettings: false };
-    case 'HIDE_UNDO_BAR':
-      return { ...state, showUndoBar: false, irSnapshotBeforeFix: null };
-
-    default:
-      return state;
-  }
-}
 
 // ============ Context ============
 
 const NexusContext = createContext(null);
 
 export function NexusProvider({ children }) {
-  const [state, dispatch] = useReducer(nexusReducer, initialState);
+  const [state, rawDispatch] = useReducer(nexusReducer, initialState, base => ({ ...base, ...loadProviders() }));
+  const [sessionId, setSessionId] = useState(null);
+  const [sessions, setSessions] = useState([]);
+  const [sessionReady, setSessionReady] = useState(false);
+  const [sessionError, setSessionError] = useState('');
+  const [store] = useState(() => createSessionRuntimeStore({
+    baseState: initialState, globalConfig: { ...loadProviders(), apiUrl: initialState.apiUrl },
+    persist: writeSessions, saveBundle,
+    onChange: ({ rows, activeId, state: visible }) => {
+      setSessions(rows); setSessionId(activeId);
+      if (visible) rawDispatch({ type: 'RESTORE_SESSION', payload: visible });
+    },
+    onError: setSessionError,
+    onTaskComplete: ({ status, summary }) => {
+      notifyTaskFinished({
+        title: status === 'error' ? 'NexusRTL 任务异常' : 'NexusRTL 任务已完成',
+        body: summary,
+        status,
+      });
+    },
+  }));
+  const runtime = sessionId ? store.get({ sessionId }) : null;
+  const fallbackRef = useRef(state);
+  const stateRef = runtime?.stateRef || fallbackRef;
+  const saveDestination = runtime?.saveDestination || { current: null };
+  const isSessionCurrent = runtime?.isCurrent || (() => false);
+  const isSessionVisible = useCallback(() => Boolean(runtime) && store.activeId === runtime.sessionId, [runtime, store]);
+  const dispatch = runtime?.dispatch || (() => {});
+  const sessionFetch = runtime?.fetch || (() => Promise.reject(new Error('会话尚未就绪')));
+  const initialization = useRef(null);
+  useEffect(() => {
+    let mounted = true;
+    if (!initialization.current) initialization.current = (async () => {
+      const stored = await readSessions();
+      let rows = stored.rows;
+      if (!rows.length) rows = loadProjectHistory().projects.map(project => newSession({ ...project, directoryHandle: undefined }));
+      const resolved = resolveActiveSession(rows, null);
+      rows = resolved.rows.map(sessionWithUsageName);
+      const selected = resolved.selected;
+      await writeSessions(rows, selected.sessionId);
+      return { rows, selected };
+    })();
+    (async () => {
+      try {
+        const { rows, selected } = await initialization.current;
+
+        if (!mounted) return;
+        store.initialize(rows, selected);
+      } catch { if (mounted) setSessionError('无法读取本地会话，当前内容尚未持久保存。请检查浏览器存储权限后重试。'); }
+      finally { if (mounted) setSessionReady(true); }
+    })();
+    return () => { mounted = false; };
+  }, []);
+  const switchSession = useCallback(async (target, options) => {
+    store.activate(target, options);
+    try { await store.flush(); return true; } catch { return false; }
+  }, [store]);
+  const updateSessions = useCallback(async rows => {
+    store.updateRows(rows);
+    try { await store.flush(); return true; } catch { return false; }
+  }, [store]);
+  const purgeSessions = useCallback(async sessionIds => {
+    try { await store.purgeRows(sessionIds); await store.flush(); return true; } catch { return false; }
+  }, [store]);
+  const beginRequest = useCallback(() => runtime?.begin() || false, [runtime]);
+  const endRequest = useCallback(() => runtime?.end(), [runtime]);
 
   // ── 辅助：全局计数器保证消息 ID 永不重复 ──
-  let msgCounter = 0;
-  const addMessage = useCallback((role, content) => {
-    msgCounter += 1;
-    dispatch({
-      type: ActionTypes.ADD_MESSAGE,
-      payload: { id: `msg-${Date.now()}-${msgCounter}-${Math.random().toString(36).slice(2,6)}`, role, content, timestamp: Date.now() },
-    });
-  }, []);
+  const msgCounter = useRef(0);
+  const addMessage = useCallback((role, content, metadata = {}) => {
+    const id = `msg-${Date.now()}-${++msgCounter.current}`;
+    dispatch({ type: ActionTypes.ADD_MESSAGE, payload: { id, role, content, timestamp: Date.now(), ...metadata } });
+    return id;
+  }, [dispatch]);
+  const updateMessage = useCallback((id, revision, payload) => dispatch({ type: 'UPDATE_MESSAGE', id, revision, payload }), [dispatch]);
+  const beginDesignRequest = useCallback((lockModel = false) => {
+    if (!beginRequest()) return false;
+    if (!stateRef.current.isDemoMode) {
+      try {
+        const config = resolveDesignModelConfig(stateRef.current);
+        if (lockModel) dispatch({ type: 'LOCK_DESIGN_MODEL', payload: { providerId: config.providerId, model: config.llmModelName } });
+      } catch (error) {
+        addMessage('system', error.message, { status: 'error' });
+        endRequest();
+        return false;
+      }
+    }
+    return true;
+  }, [beginRequest, dispatch, addMessage, endRequest]);
+  let designModelConfig = null;
+  let designModelError = '';
+  try { designModelConfig = resolveDesignModelConfig(state); } catch (error) { designModelError = error.message; }
 
   // ── 辅助：获取认证头 ──
   const getAuthHeaders = useCallback(() => {
@@ -392,33 +219,37 @@ export function NexusProvider({ children }) {
   }, []);
 
   // ===== 鉴权 Actions =====
-  const authenticate = useCallback((llmApiUrl, apiKey, modelName, apiUrl) => {
-    if (apiUrl) {
-      localStorage.setItem('api_url', apiUrl);
-    }
-    localStorage.setItem('llm_api_url', llmApiUrl);
-    localStorage.setItem('llm_api_key', apiKey);
-    localStorage.setItem('llm_model_name', modelName);
-    dispatch({
-      type: ActionTypes.SET_LLM_CONFIG,
-      payload: { apiUrl, llmApiUrl, llmApiKey: apiKey, llmModelName: modelName },
-    });
-    dispatch({ type: ActionTypes.SET_AUTH, payload: true });
-  }, []);
+  const applyProviders = useCallback(config => {
+    const payload = persistProviders(config);
+    store.setGlobalConfig(payload);
+    if (!store.activeId) rawDispatch({ type: 'SET_PROVIDERS', payload });
+    return payload;
+  }, [store]);
+  const saveProvider = useCallback(profile => applyProviders(upsertProvider(store.globalConfig, profile)), [applyProviders, store]);
+  const selectProviderModel = useCallback((providerId, model) => applyProviders(selectProvider(store.globalConfig, providerId, model)), [applyProviders, store]);
+  const removeProvider = useCallback(providerId => applyProviders(deleteProvider(store.globalConfig, providerId)), [applyProviders, store]);
+  const authenticate = useCallback((llmApiUrl, apiKey, modelName, apiUrl, apiProtocol = 'chat_completions') => {
+    if (apiUrl) { localStorage.setItem('api_url', apiUrl); store.setGlobalConfig({ apiUrl }); }
+    const existing = store.globalConfig.providers.find(provider => provider.apiUrl === llmApiUrl && provider.apiProtocol === apiProtocol);
+    saveProvider({ ...existing, name: existing?.name || '自定义', apiUrl: llmApiUrl, apiKey, apiProtocol, models: [...new Set([...(existing?.models || []), modelName])], selectedModel: modelName });
+  }, [dispatch, saveProvider]);
 
   // ===== 流水线 Actions =====
+  const clearLLMConfig = useCallback(() => applyProviders({ providers: [], activeProviderId: null }), [applyProviders]);
+
   const setStage = useCallback((stage) => {
     dispatch({ type: ActionTypes.SET_STAGE, payload: stage });
-  }, []);
+  }, [dispatch]);
 
   // ===== 对话 Actions =====
   const setChatInput = useCallback((val) => {
     dispatch({ type: ActionTypes.SET_CHAT_INPUT, payload: val });
-  }, []);
+  }, [dispatch]);
 
   // ===== 1. 提交自然语言 → IR (调用后端 API) =====
   const submitNL = useCallback(async (text) => {
-    if (!text.trim() || state.isProcessing) return;
+    if (!text.trim() || !beginDesignRequest(true)) return;
+    const revision = state.irRevision;
 
     // 添加用户消息
     addMessage('user', text);
@@ -439,6 +270,7 @@ export function NexusProvider({ children }) {
         constraints: [{ id:'con-1',overflowHandling:'wrap',resetValue:'count=0',edgeCase:'最大值255后回绕' }],
         notes: '⚠️ 用户未指定最大值，假设满量程255回绕', exceptionLogic: '',
       };
+      if ((!isSessionCurrent() || stateRef.current.irRevision !== revision)) { endRequest(); return; }
       dispatch({ type: ActionTypes.SET_IR_DATA, payload: fallbackIR });
       dispatch({ type: ActionTypes.SET_STAGE, payload: 2 });
       addMessage('assistant', '✅ [演示] IR 模型已生成。请点击"执行静态检查"继续。');
@@ -446,66 +278,124 @@ export function NexusProvider({ children }) {
       return;
     }
 
-    // 前置意图检查：调 LLM 判断（5秒超时，失败默认放行）
-    addMessage('system', '🔍 正在判断您的输入是否为硬件设计需求...');
+    // 直接提取 IR；硬件工作区已明确意图，避免额外的远程意图检查占用模型并发。
+    const intentId = addMessage('system', '已识别硬件需求，准备提取 IR…', { kind: 'progress', operation: 'ir', requestText: text, revision, status: 'complete' });
+    /*
+    let timer;
     try {
       const controller = new AbortController();
-      setTimeout(() => controller.abort(), 5000);
-      const checkRes = await fetch(`${state.apiUrl}/check-intent`, {
+      timer = setTimeout(() => controller.abort(), 15000);
+      const checkRes = await sessionFetch(`${state.apiUrl}/check-intent`, {
         method: 'POST', headers: getAuthHeaders(), signal: controller.signal,
-        body: JSON.stringify({ api_url: state.llmApiUrl, api_key: state.llmApiKey, model_name: state.llmModelName, message: text }),
+        body: JSON.stringify({ api_url: state.llmApiUrl, api_key: state.llmApiKey, model_name: state.llmModelName, api_protocol: state.llmApiProtocol, message: text }),
       });
-      const checkData = await checkRes.json().catch(() => ({ is_hardware: true }));
-      if (!checkData.is_hardware) {
+      if ((!isSessionCurrent() || stateRef.current.irRevision !== revision)) { endRequest(); return; }
+      if (checkRes.status === 401 || checkRes.status === 403) {
+        updateMessage(intentId, revision, { status: 'error', content: 'API 认证失败，请重新配置。' });
+        endRequest();
+        return;
+      }
+      if (!checkRes.ok) throw new Error(`HTTP ${checkRes.status}`);
+      const checkData = await checkRes.json();
+      if ((!isSessionCurrent() || stateRef.current.irRevision !== revision)) { endRequest(); return; }
+      if (checkData.api_error) {
+        // API Key 无效
+        updateMessage(intentId, revision, { status: 'error', content: 'API Key 无效或已失效，请重新配置。' });
         dispatch({ type: ActionTypes.SET_PROCESSING, payload: false });
+        return;
+      }
+      if (!checkData.is_hardware) {
+        if (store.activeId !== runtime.sessionId) {
+          updateMessage(intentId, revision, { status: 'error', content: '需求需要确认：请返回此会话重新提交，并确认是否继续硬件生成。' });
+          endRequest();
+          return;
+        }
         const confirmed = window.confirm('⚠️ AI 判断您输入的可能不是硬件设计需求。\n\n如果继续，可能生成错误的代码或报错。\n\n是否仍然继续？');
-        if (!confirmed) { addMessage('system', '已取消。请重新输入明确的硬件描述。'); return; }
-        addMessage('system', '⚠️ 用户确认继续，AI 可能产生不准确的结果。');
-        dispatch({ type: ActionTypes.SET_PROCESSING, payload: true });
+        if (!confirmed) { updateMessage(intentId, revision, { status: 'cancelled', content: '已取消，请重新输入硬件描述。' }); endRequest(); return; }
+        updateMessage(intentId, revision, { status: 'complete', warning: true, content: '意图检查未通过，用户确认继续，结果可能不准确。' });
       } else {
-        addMessage('system', '✅ 已识别为硬件设计需求，正在提取 IR...');
+        updateMessage(intentId, revision, { status: 'complete', warning: checkData.source === 'fallback', content: checkData.source === 'local'
+          ? '已在本地识别明确的硬件需求。'
+          : checkData.code === 'intent_timeout' ? '意图检查超时，将继续提取 IR。'
+          : checkData.source === 'fallback' ? '意图服务暂不可用，将继续提取 IR。' : '已识别硬件需求。' });
       }
     } catch (e) {
-      addMessage('system', '✅ 意图检查跳过，正在提取 IR...');
+      if ((!isSessionCurrent() || stateRef.current.irRevision !== revision)) { endRequest(); return; }
+      updateMessage(intentId, revision, { status: 'complete', warning: true, content: e.name === 'AbortError'
+        ? '意图检查超时（15秒），将继续提取 IR。'
+        : `意图检查失败（${e.message || '网络错误'}），将继续提取 IR。` });
+    } finally {
+      clearTimeout(timer);
     }
 
-    addMessage('system', '⏳ 正在调用 AI 模型提取硬件 IR，请稍候...');
+    */
+    if ((!isSessionCurrent() || stateRef.current.irRevision !== revision)) { endRequest(); return; }
+    const eventId = addMessage('system', '正在提取硬件 IR…', { kind: 'progress', operation: 'ir', requestText: text, revision, status: 'pending' });
 
     try {
       const body = JSON.stringify({
         api_url: state.llmApiUrl,
         api_key: state.llmApiKey,
-        model_name: state.llmModelName,
+        model_name: state.llmModelName, api_protocol: state.llmApiProtocol,
         message: text,
       });
 
-      const res = await fetch(`${state.apiUrl}/nl-to-ir`, {
+      const res = await sessionFetch(`${state.apiUrl}/nl-to-ir`, {
         method: 'POST',
         headers: getAuthHeaders(),
         body,
       });
 
       const data = await res.json();
+      if ((!isSessionCurrent() || stateRef.current.irRevision !== revision)) return;
+      const generated = data.ir && ['success', 'partial'].includes(data.status);
+      const interfaces = data.ir?.interface_def?.length || 0;
+      const states = data.ir?.timing_fsm?.fsm_states?.length || 0;
+      updateMessage(eventId, revision, { status: generated ? 'complete' : 'error', content: generated
+        ? `${data.status === 'partial' ? 'IR 部分生成' : 'IR 已生成'} · ${interfaces} 个接口 · ${data.status === 'partial' ? '时序待补全' : states ? `${states} 个状态` : '无需状态机'} · ${data.ir.module_name || '未命名模块'}`
+        : data.code === 'upstream_busy' ? '模型服务繁忙，暂未生成 IR，可稍后重试或切换服务商。' : `IR 提取失败: ${data.error_detail || data.message?.content || '请重试。'}` });
 
       if (data.status === 'success' && data.ir) {
         // 转换后端 IR → 前端格式
         const frontendIR = backendToFrontendIR(data.ir);
         dispatch({ type: ActionTypes.SET_IR_DATA, payload: frontendIR });
         dispatch({ type: ActionTypes.SET_STAGE, payload: 2 });
-        addMessage('assistant', data.message?.content || '✅ IR 模型已生成，请在右侧面板检查和编辑，确认无误后执行静态检查。');
+
+      } else if (data.status === 'partial' && data.ir) {
+        // Phase 2 超时 → 已保留 Phase 1 端口，弹窗让用户选降级方式
+        const frontendIR = backendToFrontendIR(data.ir);
+        dispatch({ type: ActionTypes.SET_IR_DATA, payload: frontendIR });
+        dispatch({ type: ActionTypes.SET_STAGE, payload: 2 });
+        // 打开项目内自定义弹窗（方式A 拆分 / 方式B 换模型）
+        dispatch({
+          type: ActionTypes.SET_DEGRADE_DIALOG,
+          payload: {
+            interfaceDefs: frontendIR.interfaceDefs || [],
+            constraints: frontendIR.constraints || [],
+            text,
+          },
+        });
+        addMessage('system',
+          `⚠️ 已提取出 ${frontendIR.interfaceDefs?.length || 0} 个接口信号，但时序/数据流推导超时。` +
+          `请在弹出的对话框中选择降级方式继续。`
+        );
       } else {
-        addMessage('system', `❌ IR 提取失败: ${data.error_detail || data.message?.content || '未知错误'}`);
+        updateMessage(eventId, revision, { status: 'error', content: data.code === 'upstream_busy' ? '模型服务繁忙，暂未生成 IR，可稍后重试或切换服务商。' : `IR 提取失败: ${data.error_detail || data.message?.content || '请重试。'}` });
       }
     } catch (err) {
-      addMessage('system', `❌ 网络错误: ${err.message}。请检查 API 地址是否可访问。`);
+      if (err?.name === 'AbortError') {
+        updateMessage(eventId, revision, { status: 'cancelled', content: '已暂停提取硬件 IR，可点击继续。' });
+      } else {
+        updateMessage(eventId, revision, { status: 'error', content: `网络错误: ${err.message}。请检查 API 地址后重试。` });
+      }
     } finally {
       dispatch({ type: ActionTypes.SET_PROCESSING, payload: false });
     }
-  }, [state.apiUrl, state.llmApiKey, state.llmModelName, state.isProcessing, addMessage, getAuthHeaders]);
+  }, [state, addMessage, getAuthHeaders, beginDesignRequest, endRequest, updateMessage, dispatch, sessionFetch, isSessionCurrent]);
 
   // ===== 2. 执行静态检查 (调用后端 API) =====
   const runStaticCheck = useCallback(async () => {
-    if (state.isProcessing) return;
+    if (!beginRequest()) return;
 
     // 演示模式
     if (state.isDemoMode) {
@@ -515,33 +405,30 @@ export function NexusProvider({ children }) {
         { id:'def-d1',type:'warning',title:'位宽未指定: 计数输出信号',description:'信号 count 的位宽未在需求中明确说明',ignored:false,resolved:false,options:['位宽设为 8 位','位宽设为 16 位'] },
         { id:'def-d2',type:'warning',title:'未指定计数最大值',description:'用户未说明计数到多少回绕',ignored:false,resolved:false,options:['最大值 255 满量程回绕','自定义最大值'] },
       ];
-      dispatch({ type: ActionTypes.SET_DEFECTS, payload: demoDefects });
+      dispatch({ type: 'SET_CHECK_RESULT', payload: { defects: demoDefects, passed: true, revision: state.irRevision } });
       dispatch({ type: ActionTypes.SET_STAGE, payload: 3 });
       dispatch({ type: ActionTypes.SET_PROCESSING, payload: false });
-      addMessage('system', '🔍 [演示] 静态检查发现 2 个警告。请查看下方缺陷卡片。');
+      const id = addMessage('system', '[演示] 静态检查通过，有 2 个警告。', { kind: 'check', revision: state.irRevision, defects: demoDefects, status: 'complete', passed: true });
+      dispatch({ type: 'SET_CHECK_RESULT', eventId: id, payload: { defects: demoDefects, passed: true, revision: state.irRevision } });
       return;
     }
 
     // 快照当前 IR
+    const revision = state.irRevision;
+    addMessage('user', '请开始静态检查', { uiAction: 'check' });
+    const eventId = addMessage('system', '正在检查当前 IR…', { kind: 'check', revision, status: 'pending' });
     const apiUrl = state.apiUrl;
-    const irSnapshot = {
-      interfaceDefs: state.interfaceDefs,
-      timingFSM: state.timingFSM,
-      controlDataFlow: state.controlDataFlow,
-      constraints: state.constraints,
-      notes: state.notes,
-      exceptionLogic: state.exceptionLogic,
-      nlInput: state.nlInput,
-    };
+    const irSnapshot = state;
 
+    dispatch({ type: 'SET_CHECK_PENDING' });
     dispatch({ type: ActionTypes.SET_PROCESSING, payload: true });
 
-    let resultMsg, resultDefects, passed;
+    let resultMsg, resultDefects, passed, requestError = false, aborted = false;
     try {
       const backendIR = frontendToBackendIR(irSnapshot);
-      const res = await fetch(`${apiUrl}/static-check`, {
+      const res = await sessionFetch(`${apiUrl}/static-check`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify({ ir: backendIR }),
       });
       const data = await res.json();
@@ -550,46 +437,43 @@ export function NexusProvider({ children }) {
         resultMsg = '❌ 后端校验失败 (' + res.status + ')';
         resultDefects = [];
         passed = false;
+        requestError = true;
       } else {
         resultDefects = backendDefectsToFrontend([...(data.fatals||[]), ...(data.warnings||[])]);
-        passed = data.passed !== false;
-        resultMsg = data.message?.content
-          || (passed && resultDefects.length === 0 ? '✅ 静态检查全部通过！可以生成 RTL。'
-            : passed ? '⚠️ 检查通过但有 ' + (data.warnings||[]).length + ' 个警告。'
-            : '❌ ' + (data.fatals||[]).length + ' 个致命错误，' + (data.warnings||[]).length + ' 个警告。');
+        passed = data.passed === true;
+        const fatals = (data.fatals || []).length;
+        const warnings = (data.warnings || []).length;
+        resultMsg = fatals ? `检查发现 ${fatals} 个致命错误 · ${warnings} 个警告，请修复后复检。`
+          : passed ? warnings ? `检查通过但 ${warnings} 个警告。` : '当前 IR 通过，可生成 RTL。'
+            : `检查未通过 · ${warnings} 个警告，请复核当前 IR。`;
       }
     } catch (err) {
-      resultMsg = '❌ 无法连接后端，请确认 python main.py 已启动。';
+      if (err?.name === 'AbortError') {
+        aborted = true;
+        resultMsg = '已暂停静态检查，可点击继续。';
+      } else {
+        requestError = true;
+        resultMsg = '❌ 无法连接后端，请重试静态检查。';
+      }
       resultDefects = [];
       passed = false;
     }
 
     // 一次性 dispatch 所有结果，避免中间态渲染
-    dispatch({ type: ActionTypes.SET_DEFECTS, payload: resultDefects });
-    dispatch({ type: ActionTypes.SET_STAGE, payload: 3 });
-    dispatch({ type: ActionTypes.SET_PROCESSING, payload: false });
-    addMessage('system', resultMsg);
-  }, [state.isProcessing, state.apiUrl, state.interfaceDefs, state.timingFSM, state.controlDataFlow, state.constraints, state.notes, state.exceptionLogic, state.nlInput, addMessage]);
+    dispatch(aborted || requestError ? { type: 'SET_CHECK_ERROR', revision } : { type: 'SET_CHECK_RESULT', eventId, payload: { defects: resultDefects, passed, revision } });
+    updateMessage(eventId, revision, { content: resultMsg, defects: resultDefects, status: aborted ? 'cancelled' : requestError ? 'error' : 'complete', passed });
+    endRequest();
+  }, [state, addMessage, getAuthHeaders, beginRequest, endRequest, updateMessage, dispatch, sessionFetch]);
 
   // ===== 自动修复 IR (AI 根据缺陷修正) =====
   const autoFixIR = useCallback(async () => {
-    if (state.isProcessing || state.defects.length === 0) return;
+    if (state.defects.length === 0 || !beginDesignRequest()) return;
     const fatalOrWarnings = state.defects.filter(d => !d.ignored);
-    if (fatalOrWarnings.length === 0) return;
-
-    // 保存快照供撤销
-    dispatch({ type: ActionTypes.SAVE_IR_SNAPSHOT, payload: {
-      interfaceDefs: state.interfaceDefs,
-      timingFSM: state.timingFSM,
-      controlDataFlow: state.controlDataFlow,
-      constraints: state.constraints,
-      notes: state.notes,
-      exceptionLogic: state.exceptionLogic,
-      defects: state.defects,
-    }});
+    if (fatalOrWarnings.length === 0) { endRequest(); return; }
+    const revision = state.irRevision;
 
     dispatch({ type: ActionTypes.SET_PROCESSING, payload: true });
-    addMessage('system', '🤖 正在调用 AI 自动修复 IR...');
+    const eventId = addMessage('system', '正在自动修复 IR…', { kind: 'progress', operation: 'fix', revision, status: 'pending' });
 
     try {
       const backendIR = frontendToBackendIR(state);
@@ -599,214 +483,328 @@ export function NexusProvider({ children }) {
         suggestions: d.options || [],
       }));
 
-      const res = await fetch(`${state.apiUrl}/auto-fix`, {
+      const res = await sessionFetch(`${state.apiUrl}/auto-fix`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           api_url: state.llmApiUrl, api_key: state.llmApiKey,
-          model_name: state.llmModelName, ir: backendIR, defects: backendDefects,
+          model_name: state.llmModelName, api_protocol: state.llmApiProtocol, ir: backendIR, defects: backendDefects,
         }),
       });
       const data = await res.json();
 
       if (data.status === 'success' && data.fixed_ir) {
         const frontendIR = backendToFrontendIR(data.fixed_ir);
-        dispatch({ type: ActionTypes.SET_IR_DATA, payload: frontendIR });
-        // 将缺陷标记为已修复，不清空
-        const resolvedDefects = (state.defects || []).map(d =>
-          fatalOrWarnings.some(fw => fw.id === d.id) ? { ...d, resolved: true } : d
-        );
-        dispatch({ type: ActionTypes.SET_DEFECTS, payload: resolvedDefects });
-
-        // 生成修改摘要
-        const oldIR = { interfaceDefs: state.interfaceDefs, timingFSM: state.timingFSM, controlDataFlow: state.controlDataFlow, constraints: state.constraints };
-        const diffs = [];
-        (frontendIR.interfaceDefs || []).forEach(ni => {
-          const oi = (oldIR.interfaceDefs || []).find(o => o.id === ni.id);
-          if (oi && oi.bitWidth !== ni.bitWidth) diffs.push(`${oi.signalName} 位宽: ${oi.bitWidth} → ${ni.bitWidth}`);
-          else if (!oi) diffs.push(`新增信号 ${ni.signalName}`);
-        });
-        (frontendIR.constraints || []).forEach((ni, i) => {
-          const oi = (oldIR.constraints || [])[i];
-          if (oi && oi.resetValue !== ni.resetValue) diffs.push(`复位值: ${oi.resetValue} → ${ni.resetValue}`);
-          if (oi && oi.edgeCase !== ni.edgeCase) diffs.push(`边界: ${oi.edgeCase} → ${ni.edgeCase}`);
-        });
-        const diffText = diffs.length > 0
-          ? `✅ IR 已自动修复。修改内容：\n${diffs.map(d => `  • ${d}`).join('\n')}`
-          : '✅ IR 已自动修复，但未检测到明显变更。';
-
-        addMessage('assistant', diffText + '\n请检查修改无误后重新执行静态检查。');
+        // 用 APPLY_IR_FIX 以触发修改字段橙色高亮
+        if ((!isSessionCurrent() || stateRef.current.irRevision !== revision)) return;
+        dispatch({ type: ActionTypes.APPLY_IR_FIX, payload: frontendIR, revision, eventId });
       } else {
-        addMessage('system', '❌ 自动修复失败: ' + (data.error_detail || data.message?.content || ''));
+        updateMessage(eventId, revision, { status: 'error', content: '自动修复失败: ' + (data.error_detail || data.message?.content || '') });
       }
     } catch (err) {
-      addMessage('system', '❌ 自动修复网络错误: ' + (err.message || '').slice(0, 100));
-    }
-    dispatch({ type: ActionTypes.SET_PROCESSING, payload: false });
-  }, [state.isProcessing, state.apiUrl, state.llmApiUrl, state.llmApiKey, state.llmModelName, state.defects, addMessage]);
+      if (err?.name === 'AbortError') {
+        updateMessage(eventId, revision, { status: 'cancelled', content: '已暂停自动修复 IR，可点击继续。' });
+      } else {
+        updateMessage(eventId, revision, { status: 'error', content: '自动修复网络错误: ' + (err.message || '').slice(0, 100) });
+      }
+    } finally { endRequest(); }
+  }, [state, addMessage, beginDesignRequest, endRequest, updateMessage, dispatch, sessionFetch, isSessionCurrent]);
 
   // 撤销自动修复
   const undoFix = useCallback(() => {
     dispatch({ type: ActionTypes.RESTORE_IR_SNAPSHOT });
     addMessage('system', '↩️ 已撤销，IR 和缺陷已恢复到修复前。');
-  }, [addMessage]);
+  }, [addMessage, dispatch]);
 
   // 跳转到 IR 编辑器
   const focusDefect = useCallback((defectId) => {
     dispatch({ type: 'SET_ACTIVE_TAB', payload: 'ir' });  // 切到 IR 标签页
     dispatch({ type: 'SET_FOCUS_DEFECT', payload: `${defectId}-${Date.now()}` });
-  }, []);
+  }, [dispatch]);
 
   // ===== 3. 生成 RTL (SSE 流式) =====
   const generateRTL = useCallback(async () => {
-    if (state.isProcessing || state.generateLocked) return;
+    if (state.generateLocked || !beginDesignRequest()) return;
+    const revision = state.irRevision;
+    const rtlLanguage = state.workspaceUI?.rtlLanguage || 'verilog';
+    addMessage('user', `请生成 ${rtlLanguage === 'systemverilog' ? 'SystemVerilog' : 'Verilog'} RTL 代码`, { uiAction: 'generate-rtl', rtlLanguage });
+    const eventId = addMessage('assistant', '正在生成 RTL…', { kind: 'rtl', rtlLanguage, revision, status: 'streaming', code: '', saveId: generationId(), saveDestination: saveDestination.current, saveIR: frontendToBackendIR(state) });
 
-    // 自动忽略所有未处理的警告
-    const activeWarnings = (state.defects || []).filter(d => d.type === 'warning' && !d.ignored && !d.resolved);
-    if (activeWarnings.length > 0) {
-      const updated = state.defects.map(d =>
-        activeWarnings.some(w => w.id === d.id) ? { ...d, ignored: true } : d
-      );
-      dispatch({ type: ActionTypes.SET_DEFECTS, payload: updated });
-      addMessage('system', `⏭️ 已自动忽略 ${activeWarnings.length} 个警告，正在生成 RTL...`);
-    }
+    // 用户明确选择后才接受剩余警告，保留报告供后续检查。
 
     // 演示模式
     if (state.isDemoMode) {
       dispatch({ type: ActionTypes.SET_PROCESSING, payload: true });
-      dispatch({ type: ActionTypes.SET_RTL_CODE, payload: '' });
-      const demoCode = `module counter_8bit (\n  input  wire       clk,\n  input  wire       rst_n,\n  input  wire       enable,\n  input  wire       pause,\n  output reg  [7:0] count\n);\n\n  always_ff @(posedge clk or negedge rst_n) begin\n    if (!rst_n) count <= 8'h00;\n    else if (enable && !pause) count <= count + 8'h01;\n  end\nendmodule`;
+      dispatch({ type: ActionTypes.SET_RTL_CODE, revision: state.irRevision, payload: '' });
+      const demoCode = `module counter_8bit (\n  input  wire       clk,\n  input  wire       rst_n,\n  input  wire       enable,\n  input  wire       pause,\n  output reg  [7:0] count\n);\n\n  always @(posedge clk or negedge rst_n) begin\n    if (!rst_n) count <= 8'h00;\n    else if (enable && !pause) count <= count + 8'h01;\n  end\nendmodule`;
       for (let i = 0; i < demoCode.length; i += 5) {
-        dispatch({ type: ActionTypes.APPEND_RTL_CODE, payload: demoCode.slice(i, i + 5) });
+        dispatch({ type: ActionTypes.APPEND_RTL_CODE, revision: state.irRevision, payload: demoCode.slice(i, i + 5) });
         await new Promise(r => setTimeout(r, 20));
       }
-      dispatch({ type: ActionTypes.SET_HAS_GENERATED_RTL, payload: true });
-      dispatch({ type: ActionTypes.SET_STAGE, payload: 4 });
+      dispatch({ type: ActionTypes.SET_HAS_GENERATED_RTL, revision: state.irRevision, payload: true });
+      dispatch({ type: ActionTypes.SET_STAGE, revision: state.irRevision, payload: 4 });
       dispatch({ type: ActionTypes.SET_PROCESSING, payload: false });
-      addMessage('assistant', '🎉 [演示] RTL 代码已生成！请查看右侧代码预览。');
+      updateMessage(eventId, revision, { status: 'complete', content: '[演示] RTL 代码已生成', code: demoCode });
       return;
     }
 
     dispatch({ type: ActionTypes.SET_PROCESSING, payload: true });
-    dispatch({ type: ActionTypes.SET_RTL_CODE, payload: '' }); // 清空旧代码
-    dispatch({ type: ActionTypes.SET_STAGE, payload: 4 });
-    addMessage('system', '⚡ 正在生成 RTL 代码...');
+    dispatch({ type: ActionTypes.SET_RTL_CODE, revision: state.irRevision, payload: '' }); // 清空旧代码
+    dispatch({ type: ActionTypes.SET_STAGE, revision: state.irRevision, payload: 4 });
 
     try {
       const backendIR = frontendToBackendIR(state);
 
-      const res = await fetch(`${state.apiUrl}/generate-rtl`, {
+      const res = await sessionFetch(`${state.apiUrl}/generate-rtl`, {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({
           api_url: state.llmApiUrl,
           api_key: state.llmApiKey,
-          model_name: state.llmModelName,
+          model_name: state.llmModelName, api_protocol: state.llmApiProtocol,
           ir: backendIR,
+          rtl_language: rtlLanguage,
           stream: true,
         }),
       });
 
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
-        addMessage('system', `❌ RTL 生成失败: ${errData.error_detail || res.statusText}`);
-        dispatch({ type: ActionTypes.SET_PROCESSING, payload: false });
+        const defects = backendDefectsToFrontend(errData.defects || []);
+        if (defects.some(d => d.type === 'fatal')) dispatch({ type: 'SET_CHECK_RESULT', payload: { defects, passed: false, revision } });
+        updateMessage(eventId, revision, { status: 'error', content: `RTL 生成失败: ${errData.error_detail || res.statusText}` });
         return;
       }
 
-      // 读取 SSE 流
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-
-        // 按行解析 SSE
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || ''; // 保留未完成的行
-
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
-            const jsonStr = line.slice(6);
-            try {
-              const chunk = JSON.parse(jsonStr);
-              if (chunk.content) {
-                dispatch({ type: ActionTypes.APPEND_RTL_CODE, payload: chunk.content });
-              }
-              if (chunk.done) {
-                if (chunk.rtl_code) {
-                  // 用完整代码替换流式拼接的结果
-                  dispatch({ type: ActionTypes.SET_RTL_CODE, payload: chunk.rtl_code });
-                }
-                dispatch({ type: ActionTypes.SET_HAS_GENERATED_RTL, payload: true });
-                addMessage('assistant', `🎉 RTL 代码已成功生成！模块: ${chunk.module_name || 'unknown'}，共 ${chunk.total_chars || '?'} 字符。请在右侧 "RTL 代码预览" 标签页查看。`);
-              }
-              if (chunk.error) {
-                addMessage('system', `❌ 生成出错: ${chunk.error}`);
-              }
-            } catch (parseErr) {
-              // 忽略无法解析的行
-            }
-          }
+      let streamFailed = false;
+      await consumeRTLStream(res, chunk => {
+        if (chunk.content) {
+          dispatch({ type: ActionTypes.APPEND_RTL_CODE, revision, payload: chunk.content });
+          updateMessage(eventId, revision, { code: stateRef.current.rtlCode });
         }
-      }
+        if (chunk.error) streamFailed = true;
+        if (chunk.done && !streamFailed && chunk.rtl_code) {
+          dispatch({ type: ActionTypes.SET_RTL_CODE, revision, payload: chunk.rtl_code });
+          dispatch({ type: ActionTypes.SET_HAS_GENERATED_RTL, revision, payload: true });
+          updateMessage(eventId, revision, { status: 'complete', content: 'RTL 代码已生成', code: chunk.rtl_code });
+        }
+        if (chunk.error) updateMessage(eventId, revision, { status: 'error', content: `生成出错: ${chunk.error}` });
+      });
     } catch (err) {
-      addMessage('system', `❌ 网络错误: ${err.message}`);
+      if (err?.name === 'AbortError') {
+        updateMessage(eventId, revision, { status: 'cancelled', content: '已暂停生成 RTL，可点击继续。' });
+      } else {
+        updateMessage(eventId, revision, { status: 'error', content: `网络错误: ${err.message}` });
+      }
     } finally {
-      dispatch({ type: ActionTypes.SET_PROCESSING, payload: false });
+      if (stateRef.current.messages.find(m => m.id === eventId)?.status === 'streaming') updateMessage(eventId, revision, { status: 'error', content: '代码流提前结束，请重试。' });
+      endRequest();
     }
-  }, [state, addMessage, getAuthHeaders]);
+  }, [state, addMessage, getAuthHeaders, beginDesignRequest, endRequest, updateMessage, dispatch, sessionFetch, isSessionCurrent]);
+
+  // ===== 直出 RTL（跳过 IR 建模和静态检查） =====
+  const generateDirectRTL = useCallback(async (text) => {
+    if (!text.trim() || !beginDesignRequest(true)) return;
+    const revision = state.irRevision;
+    const rtlLanguage = state.workspaceUI?.rtlLanguage || 'verilog';
+    addMessage('user', text);
+    dispatch({ type: ActionTypes.SET_PROCESSING, payload: true });
+    dispatch({ type: ActionTypes.SET_RTL_CODE, revision: state.irRevision, payload: '' });
+    const eventId = addMessage('assistant', '正在直接生成 RTL…', { kind: 'rtl', revision, status: 'pending', direct: true, rtlLanguage, saveId: generationId(), saveDestination: saveDestination.current, saveIR: null });
+    try {
+      const res = await sessionFetch(`${state.apiUrl}/generate-direct-rtl`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          api_url: state.llmApiUrl,
+          api_key: state.llmApiKey,
+          model_name: state.llmModelName, api_protocol: state.llmApiProtocol,
+          message: text,
+          rtl_language: rtlLanguage,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.status === 'success' && data.rtl_code) {
+        dispatch({ type: ActionTypes.SET_RTL_CODE, revision: state.irRevision, payload: data.rtl_code });
+        dispatch({ type: ActionTypes.SET_HAS_GENERATED_RTL, revision: state.irRevision, payload: true });
+        dispatch({ type: ActionTypes.SET_STAGE, revision: state.irRevision, payload: 4 });
+        updateMessage(eventId, revision, { status: 'complete', content: '直接 RTL 已生成', code: data.rtl_code });
+      } else {
+        updateMessage(eventId, revision, { status: 'error', content: `直接 RTL 生成失败: ${data.error_detail || data.message?.content || res.statusText || '未知错误'}` });
+      }
+    } catch (error) {
+      if (error?.name === 'AbortError') {
+        updateMessage(eventId, revision, { status: 'cancelled', content: '已暂停直接生成 RTL，可点击继续。' });
+      } else {
+        updateMessage(eventId, revision, { status: 'error', content: `网络错误: ${error.message}` });
+      }
+    } finally {
+      endRequest();
+    }
+  }, [state, addMessage, getAuthHeaders, beginDesignRequest, endRequest, updateMessage, dispatch, sessionFetch, isSessionCurrent]);
 
   // ===== 缺陷 Actions =====
   const resolveDefect = useCallback((id) => {
     dispatch({ type: ActionTypes.RESOLVE_DEFECT, payload: id });
-    addMessage('system', `✅ 缺陷 "${id}" 已澄清处理。`);
-  }, [addMessage]);
+    addMessage('system', `已记录缺陷 "${id}" 的处理，请重新执行静态检查确认。`);
+  }, [addMessage, dispatch]);
 
   const ignoreDefect = useCallback((id) => {
     dispatch({ type: ActionTypes.IGNORE_DEFECT, payload: id });
-  }, []);
+  }, [dispatch]);
 
   // ===== IR 编辑 Actions =====
   const updateInterface = useCallback((id, fields) => {
     // 直接通过 reducer 更新（需要添加 action）
     // 但之前没这个 action，我用一个通用方式
     dispatch({ type: 'UPDATE_INTERFACE', payload: { id, fields } });
-  }, []);
+  }, [dispatch]);
 
   const updateTimingFSM = useCallback((id, fields) => {
     dispatch({ type: 'UPDATE_TIMING_FSM', payload: { id, fields } });
-  }, []);
+  }, [dispatch]);
 
   const updateControlData = useCallback((id, fields) => {
     dispatch({ type: 'UPDATE_CONTROL_DATA', payload: { id, fields } });
-  }, []);
+  }, [dispatch]);
 
   const updateConstraint = useCallback((id, fields) => {
     dispatch({ type: 'UPDATE_CONSTRAINT', payload: { id, fields } });
-  }, []);
+  }, [dispatch]);
 
   const setNotes = useCallback((val) => {
     dispatch({ type: 'SET_NOTES', payload: val });
-  }, []);
+  }, [dispatch]);
 
   const setExceptionLogic = useCallback((val) => {
     dispatch({ type: 'SET_EXCEPTION_LOGIC', payload: val });
-  }, []);
+  }, [dispatch]);
 
   // ===== RTL Actions =====
   const setRtlCode = useCallback((code) => {
-    dispatch({ type: ActionTypes.SET_RTL_CODE, payload: code });
-  }, []);
+    dispatch({ type: ActionTypes.SET_RTL_CODE, revision: state.irRevision, payload: code });
+  }, [state.irRevision, dispatch]);
+
+  // ===== 拆分模式（降级方式 A）=====
+  const runSplitMode = useCallback(async () => {
+    const dialog = state.degradeDialog;
+    if (!dialog || !beginDesignRequest()) return;
+    dispatch({ type: ActionTypes.SET_DEGRADE_DIALOG, payload: null });
+    const revision = state.irRevision;
+    dispatch({ type: ActionTypes.SET_PROCESSING, payload: true });
+    addMessage('system', '⏳ 正在拆分模式分步推导 FSM 与数据流...');
+    try {
+      const backend = frontendToBackendIR({
+        ...state,
+        interfaceDefs: dialog.interfaceDefs,
+        constraints: dialog.constraints,
+      });
+      const splitRes = await sessionFetch(`${state.apiUrl}/nl-to-ir-split`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          api_url: state.llmApiUrl,
+          api_key: state.llmApiKey,
+          model_name: state.llmModelName, api_protocol: state.llmApiProtocol,
+          message: dialog.text,
+          module_name: backend.module_name,
+          notes: backend.notes,
+          timing_fsm: backend.timing_fsm,
+          interface_def: backend.interface_def || [],
+          constraints: backend.constraints || {},
+        }),
+      });
+      const splitData = await splitRes.json();
+      if ((!isSessionCurrent() || stateRef.current.irRevision !== revision)) { endRequest(); return; }
+      if (splitData.status === 'success' && splitData.ir) {
+        const splitIR = backendToFrontendIR(splitData.ir);
+        dispatch({ type: ActionTypes.SET_IR_DATA, payload: splitIR });
+        addMessage('assistant', splitData.message?.content || '✅ 拆分模式完成，IR 已更新。');
+      } else {
+        addMessage('system', `❌ 拆分模式失败: ${splitData.error_detail || splitData.message?.content || '未知错误'}`);
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') {
+        addMessage('system', '已暂停拆分模式，可稍后重新发起。');
+      } else {
+        addMessage('system', `❌ 拆分模式请求失败: ${err.message}`);
+      }
+    }
+    dispatch({ type: ActionTypes.SET_PROCESSING, payload: false });
+  }, [state, addMessage, getAuthHeaders, dispatch, beginDesignRequest, endRequest, sessionFetch, isSessionCurrent]);
+
+  // 方式 B：保存保留端口，打开设置换模型（换完后点"继续生成"）
+  const chooseSwitchModel = useCallback(() => {
+    const dialog = state.degradeDialog;
+    dispatch({ type: ActionTypes.SET_DEGRADE_DIALOG, payload: null });
+    if (dialog) {
+      dispatch({ type: ActionTypes.SET_PENDING_PHASE2, payload: dialog });
+    }
+    dispatch({ type: 'OPEN_SETTINGS' });
+  }, [state.degradeDialog, dispatch]);
+
+  // 继续生成：用保留端口 + 当前（新）模型只跑 Phase 2
+  const continuePhase2 = useCallback(async () => {
+    const pending = state.pendingPhase2;
+    if (!pending || !beginDesignRequest()) return;
+    const revision = state.irRevision;
+    dispatch({ type: ActionTypes.SET_PENDING_PHASE2, payload: null });
+    dispatch({ type: ActionTypes.SET_PROCESSING, payload: true });
+    addMessage('system', `正在用硬件流程锁定模型基于保留的 ${pending.interfaceDefs?.length || 0} 个接口信号继续推导…`);
+    try {
+      const backend = frontendToBackendIR({
+        ...state,
+        interfaceDefs: pending.interfaceDefs,
+        constraints: pending.constraints || [],
+      });
+      const res = await sessionFetch(`${state.apiUrl}/nl-to-ir-phase2`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          api_url: state.llmApiUrl,
+          api_key: state.llmApiKey,
+          model_name: state.llmModelName, api_protocol: state.llmApiProtocol,
+          message: pending.text,
+          module_name: backend.module_name,
+          notes: backend.notes,
+          timing_fsm: backend.timing_fsm,
+          interface_def: backend.interface_def || [],
+          constraints: backend.constraints || {},
+        }),
+      });
+      const data = await res.json();
+      if ((!isSessionCurrent() || stateRef.current.irRevision !== revision)) { endRequest(); return; }
+      if (data.status === 'success' && data.ir) {
+        const frontendIR = backendToFrontendIR(data.ir);
+        dispatch({ type: ActionTypes.SET_IR_DATA, payload: frontendIR });
+        dispatch({ type: ActionTypes.SET_STAGE, payload: 2 });
+        addMessage('assistant', data.message?.content || '✅ 继续生成完成，IR 已更新。');
+      } else {
+        addMessage('system', `❌ 继续生成失败: ${data.error_detail || data.message?.content || '未知错误'}`);
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') {
+        addMessage('system', '已暂停继续生成，可重新点击继续。');
+      } else {
+        addMessage('system', `❌ 继续生成请求失败: ${err.message}`);
+      }
+    }
+    dispatch({ type: ActionTypes.SET_PROCESSING, payload: false });
+  }, [state, addMessage, getAuthHeaders, dispatch, beginDesignRequest, endRequest, sessionFetch, isSessionCurrent]);
 
   const value = {
-    state,
+    state, sessionId, sessions, sessionReady, sessionError, switchSession, updateSessions, purgeSessions, isSessionCurrent, isSessionVisible, sessionFetch,
+    designModelConfig, designModelError, designModelLocked: Boolean(state.workspaceUI?.designModel),
+    setWorkspaceUI: payload => dispatch({ type: 'SET_WORKSPACE_UI', payload }),
+    setSaveDestination: destination => runtime?.setSaveDestination(destination),
     // 鉴权
     authenticate,
+    clearLLMConfig,
+    providers: state.providers,
+    activeProviderId: state.activeProviderId,
+    saveProvider,
+    selectProviderModel,
+    removeProvider,
     // 流水线
     setStage,
     pipelineStages: [
@@ -820,6 +818,8 @@ export function NexusProvider({ children }) {
     setChatInput,
     submitNL,
     // IR 编辑
+    setModuleName: value => dispatch({ type: 'SET_MODULE_NAME', payload: value }),
+    setFSMDetails: value => dispatch({ type: 'SET_FSM_DETAILS', payload: value }),
     updateInterface,
     updateTimingFSM,
     updateControlData,
@@ -832,62 +832,108 @@ export function NexusProvider({ children }) {
     // RTL
     setRtlCode,
     generateRTL,
+    generateDirectRTL,
     // 仿真验证
     generateTB: async () => {
-      if (!state.rtlCode || state.simRunning) return;
+      if (!state.rtlCode || !beginDesignRequest()) return;
+      const revision = state.irRevision;
+      addMessage('user', '请生成 Testbench', { uiAction: 'generate-tb' });
+      const eventId = addMessage('assistant', '正在生成 Testbench…', { kind: 'tb', rtlLanguage: state.messages.filter(message => message.kind === 'rtl' && message.revision === revision && message.status === 'complete').at(-1)?.rtlLanguage || 'verilog', revision, status: 'pending', saveId: generationId(), saveDestination: runtime.savedDestinations.get(state.messages.filter(message => message.kind === 'rtl' && message.revision === revision && message.status === 'complete').at(-1)?.id) || saveDestination.current, saveIR: state.messages.filter(message => message.kind === 'rtl' && message.revision === revision && message.status === 'complete').at(-1)?.saveIR, saveRTL: state.rtlCode });
       dispatch({ type: 'SET_SIM_RUNNING', payload: true });
-      addMessage('system', '🤖 正在生成 Testbench...');
       try {
         const backendIR = frontendToBackendIR(state);
-        const res = await fetch(`${state.apiUrl}/generate-tb`, {
+        const res = await sessionFetch(`${state.apiUrl}/generate-tb`, {
           method: 'POST', headers: getAuthHeaders(),
-          body: JSON.stringify({ api_url: state.llmApiUrl, api_key: state.llmApiKey, model_name: state.llmModelName, ir: backendIR, rtl_code: state.rtlCode }),
+          body: JSON.stringify({ api_url: state.llmApiUrl, api_key: state.llmApiKey, model_name: state.llmModelName, api_protocol: state.llmApiProtocol, ir: backendIR, rtl_code: state.rtlCode }),
         });
         const data = await res.json();
         if (data.status === 'success') {
-          dispatch({ type: 'SET_TB_CODE', payload: data.tb_code || '' });
-          addMessage('system', '✅ Testbench 已生成，点击"运行仿真"验证。');
+          dispatch({ type: 'SET_TB_CODE', revision, payload: data.tb_code || '' });
+          updateMessage(eventId, revision, { status: data.tb_code ? 'complete' : 'error', content: data.tb_code ? 'Testbench 已生成' : 'Testbench 返回为空，请重试。', code: data.tb_code || '' });
         } else {
-          addMessage('system', '❌ Testbench 生成失败: ' + (data.error_detail || ''));
+          updateMessage(eventId, revision, { status: 'error', content: 'Testbench 生成失败: ' + (data.error_detail || '') });
         }
-      } catch (e) { addMessage('system', '❌ 生成出错: ' + e.message); }
+      } catch (e) {
+        if (e?.name === 'AbortError') {
+          updateMessage(eventId, revision, { status: 'cancelled', content: '已暂停生成 Testbench，可点击继续。' });
+        } else {
+          updateMessage(eventId, revision, { status: 'error', content: '生成出错: ' + e.message });
+        }
+      }
       dispatch({ type: 'SET_SIM_RUNNING', payload: false });
+      endRequest();
     },
     runSim: async () => {
-      if (!state.tbCode || state.simRunning) return;
+      if (!state.tbCode || !beginDesignRequest()) return;
       dispatch({ type: 'SET_SIM_RUNNING', payload: true });
       addMessage('system', '⚡ 正在运行仿真...');
+      dispatch({ type: 'SET_SIM_OUTPUT', revision: state.irRevision, payload: '' });
+      dispatch({ type: 'SET_WAVEFORM', revision: state.irRevision, payload: '' });
       try {
         const backendIR = frontendToBackendIR(state);
-        const res = await fetch(`${state.apiUrl}/run-simulation`, {
+        const res = await sessionFetch(`${state.apiUrl}/run-simulation`, {
           method: 'POST', headers: getAuthHeaders(),
-          body: JSON.stringify({ api_url: state.llmApiUrl, api_key: state.llmApiKey, model_name: state.llmModelName, ir: backendIR, rtl_code: state.rtlCode, tb_code: state.tbCode }),
+          body: JSON.stringify({ api_url: state.llmApiUrl, api_key: state.llmApiKey, model_name: state.llmModelName, api_protocol: state.llmApiProtocol, ir: backendIR, rtl_code: state.rtlCode, tb_code: state.tbCode }),
         });
         const data = await res.json();
+        dispatch({ type: 'SET_SIM_OUTPUT', revision: state.irRevision, payload: data.sim_output || data.error_detail || '' });
+        if (data.waveform) dispatch({ type: 'SET_WAVEFORM', revision: state.irRevision, payload: data.waveform });
         if (data.status === 'success') {
-          dispatch({ type: 'SET_SIM_OUTPUT', payload: data.sim_output || '' });
-          if (data.waveform) dispatch({ type: 'SET_WAVEFORM', payload: data.waveform });
-          addMessage('system', '✅ 仿真完成！');
+          addMessage('system', data.verification_status === 'passed'
+            ? '✅ Testbench 自检通过。此结果仅覆盖该 Testbench 的检查项。'
+            : '⚠️ 仿真运行完成，但没有有效的自检通过标记，功能尚未验证。');
         } else {
           addMessage('system', '❌ 仿真失败: ' + (data.error_detail || ''));
         }
-      } catch (e) { addMessage('system', '❌ 仿真出错: ' + e.message); }
+      } catch (e) {
+        if (e?.name === 'AbortError') {
+          addMessage('system', '已暂停仿真运行。');
+        } else {
+          addMessage('system', '❌ 仿真出错: ' + e.message);
+        }
+      }
       dispatch({ type: 'SET_SIM_RUNNING', payload: false });
+      endRequest();
     },
     runStaticCheck,
+    pauseTask: () => {
+      if (runtime?.abort) return runtime.abort();
+      if (!runtime) return false;
+      for (const controller of [...(runtime.controllers?.current || [])]) {
+        try { controller.abort(); } catch { /* ignore */ }
+      }
+      runtime.controllers?.current?.clear();
+      if (runtime.requestLock) runtime.requestLock.current = false;
+      dispatch({ type: 'SET_SIM_RUNNING', payload: false });
+      dispatch({ type: 'SET_PROCESSING', payload: false });
+      return true;
+    },
     autoFixIR,
     undoFix,
     undoResolve: (id) => dispatch({ type: ActionTypes.UNDO_RESOLVE, payload: id }),
     focusDefect,
-    applyIRFix: (frontendIR) => dispatch({ type: ActionTypes.APPLY_IR_FIX, payload: frontendIR }),
+    updateMessage,
+    applyIRFix: (frontendIR, defectId, revision, eventId) => dispatch({ type: ActionTypes.APPLY_IR_FIX, payload: frontendIR, defectId, revision, eventId }),
+    beginRepair: () => { if (!beginDesignRequest()) return false; dispatch({ type: 'SET_PROCESSING', payload: true }); return true; },
+    endRepair: endRequest,
+    isRevisionCurrent: revision => isSessionCurrent() && stateRef.current.irRevision === revision,
     activeTab: state.activeTab,
     setActiveTab: (tab) => dispatch({ type: 'SET_ACTIVE_TAB', payload: tab }),
     showSettings: state.showSettings,
     openSettings: () => dispatch({ type: 'OPEN_SETTINGS' }),
     closeSettings: () => dispatch({ type: 'CLOSE_SETTINGS' }),
     isDemoMode: state.isDemoMode,
+    // 降级弹窗
+    degradeDialog: state.degradeDialog,
+    closeDegradeDialog: () => dispatch({ type: ActionTypes.SET_DEGRADE_DIALOG, payload: null }),
+    runSplitMode,
+    chooseSwitchModel,
+    // 方式 B 继续生成
+    pendingPhase2: state.pendingPhase2,
+    continuePhase2,
     startDemo: () => dispatch({ type: 'START_DEMO' }),
     _dispatch: dispatch,
+    dispatch,
   };
 
   return <NexusContext.Provider value={value}>{children}</NexusContext.Provider>;

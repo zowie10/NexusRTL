@@ -11,18 +11,24 @@ BYOK 模式 — 前端每次请求自带 api_url / api_key / model_name
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import logging
 import os
 import re
 import time
-from typing import AsyncGenerator, Optional
+from typing import AsyncGenerator, Optional, Literal
+
+from pydantic import BaseModel as PydanticBaseModel, Field as PydanticField, ValidationError
 
 from fastapi import FastAPI, HTTPException, Request, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from openai import OpenAI, APIError, APIConnectionError, APITimeoutError, AuthenticationError
+from openai import AsyncOpenAI, OpenAI, APIError, APIStatusError, APIConnectionError, APITimeoutError, AuthenticationError
+
+from llm_client import make_client
 
 from models import (
     HardwareIR,
@@ -38,13 +44,13 @@ from models import (
     AnalyzeFixResponse,
     ChatMessage,
     Defect,
-    SYSTEM_PROMPT_NL2IR,
-    SYSTEM_PROMPT_GENERATE_RTL,
-    SYSTEM_PROMPT_AUTO_FIX,
-    SYSTEM_PROMPT_ANALYZE_FIX,
+    NL2IR_PHASE1_SYSTEM,
+    AUTO_FIX_SYSTEM,
+    ANALYZE_FIX_SYSTEM,
     HARDWARE_IR_JSON_SCHEMA,
 )
 from static_checker import StaticChecker, has_fatal, is_clean
+from prompts import build_rtl_system_prompt, build_direct_rtl_user_prompt
 
 # ── Logging ───────────────────────────────────────────────────
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -58,15 +64,22 @@ app = FastAPI(
 )
 
 # ── CORS ──────────────────────────────────────────────────────
+_cors_origins = [
+    "http://localhost:3000",
+    "http://localhost:5173",
+    "http://127.0.0.1:3000",
+    "http://127.0.0.1:5173",
+    "http://localhost:8080",
+]
+if os.getenv("RENDER_EXTERNAL_URL"):
+    _cors_origins.append(os.getenv("RENDER_EXTERNAL_URL").rstrip("/"))
+for _extra_origin in os.getenv("CORS_ORIGINS", "").split(","):
+    if _extra_origin.strip():
+        _cors_origins.append(_extra_origin.strip().rstrip("/"))
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-        "http://localhost:5173",
-        "http://127.0.0.1:3000",
-        "http://127.0.0.1:5173",
-        "http://localhost:8080",
-    ],
+    allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -94,49 +107,91 @@ def _verify_token(token: str) -> bool:
 
 # ── 辅助函数 ──────────────────────────────────────────────────
 
-def _make_client(api_url: str, api_key: str, timeout: float = 120.0) -> OpenAI:
-    """根据前端提供的 api_url / api_key 动态创建 OpenAI 客户端"""
-    # 确保 base_url 以 /v1 结尾（兼容用户输入）
-    base_url = api_url.rstrip("/")
-    if not base_url.endswith("/v1"):
-        if "/v1" not in base_url:
-            base_url = base_url + "/v1"
-    return OpenAI(base_url=base_url, api_key=api_key, timeout=timeout)
+def _make_client(api_url: str, api_key: str, timeout: float = 60.0, api_protocol: str = 'chat_completions'):
+    return make_client(api_url, api_key, timeout, api_protocol)
+
+
+def _make_async_client(api_url: str, api_key: str, timeout: float = 60.0, api_protocol: str = 'chat_completions'):
+    return make_client(api_url, api_key, timeout, api_protocol, asynchronous=True)
+
+
+class UpstreamBusy(Exception):
+    def __init__(self, stage, request_id=None):
+        self.stage = stage
+        self.request_id = request_id
+        super().__init__("模型服务繁忙，暂未生成 IR，可稍后重试或切换服务商。")
+
+    def payload(self):
+        return {"status": "error", "code": "upstream_busy", "retryable": True,
+                "stage": self.stage, "request_id": self.request_id,
+                "message": {"role": "assistant", "content": str(self)}, "error_detail": str(self)}
+
+
+NL2IR_TOTAL_TIMEOUT = 120.0
+
+
+async def _timed_completion(client, stage: str, no_retry: bool = False, **kwargs):
+    no_retry = no_retry or stage.startswith("nl2ir.")
+    started = time.perf_counter()
+    outcome = "success"
+    try:
+        for attempt in range(2):
+            try:
+                return await client.chat.completions.create(**kwargs)
+            except APIError as exc:
+                status = getattr(exc, "status_code", None)
+                body = getattr(exc, "body", None)
+                busy = status in (503, 529) or (status not in (401, 403, 422) and bool(
+                    re.search(r"\bbusy\b|service.?busy|server.?busy|overloaded|服务繁忙", str(body), re.I)))
+                if not busy:
+                    raise
+                if attempt or no_retry:
+                    raise UpstreamBusy(stage, getattr(exc, "request_id", None)) from None
+                retry_after = getattr(getattr(exc, "response", None), "headers", {}).get("retry-after", "0.4")
+                try:
+                    delay = min(2.0, max(0.1, float(retry_after)))
+                except (ValueError, TypeError):
+                    delay = 0.4
+                await asyncio.sleep(delay)
+    except BaseException as exc:
+        outcome = type(exc).__name__
+        raise
+    finally:
+        logger.info(
+            "LLM stage=%s model=%s elapsed_s=%.3f outcome=%s max_tokens=%s",
+            stage, kwargs.get("model"), time.perf_counter() - started,
+            outcome, kwargs.get("max_tokens"),
+        )
+
+
+async def _while_connected(request: Request, operation):
+    task = asyncio.create_task(operation)
+    try:
+        while not task.done():
+            done, _ = await asyncio.wait({task}, timeout=0.1)
+            if done:
+                break
+            if await request.is_disconnected():
+                raise asyncio.CancelledError()
+        return await task
+    finally:
+        if not task.done():
+            task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
 
 
 def _build_nl2ir_user_prompt(message: str, extra: str = "") -> str:
-    """构造 NL→IR 的用户提示词"""
-    schema_block = HARDWARE_IR_JSON_SCHEMA.strip()
-    prompt = f"""请将以下硬件需求提取为 HardwareIR JSON。
-
-## 期望的 JSON Schema
-```json
-{schema_block}
-```
-
-## 用户需求
-{message}
-"""
-    if extra:
-        prompt += f"\n## 额外约束\n{extra}\n"
-    prompt += "\n现在请只输出 JSON："
-    return prompt
+    """构造 NL→IR 的用户提示词（委托 prompts.py 模板）"""
+    from prompts import build_nl2ir_user_prompt as _build
+    return _build(message, extra, HARDWARE_IR_JSON_SCHEMA)
 
 
-def _build_rtl_user_prompt(ir: HardwareIR, extra: str = "") -> str:
-    """构造 IR→RTL 的用户提示词"""
+def _build_rtl_user_prompt(ir: HardwareIR, extra: str = "", rtl_language: str = "verilog") -> str:
+    """构造 IR→RTL 的用户提示词（委托 prompts.py 模板）"""
+    from prompts import build_rtl_user_prompt as _build
     ir_json = ir.model_dump_json(indent=2, exclude_none=True)
-    prompt = f"""请根据以下 HardwareIR 生成可综合的 Verilog RTL 代码。
-
-## HardwareIR
-```json
-{ir_json}
-```
-"""
-    if extra:
-        prompt += f"\n## 额外要求\n{extra}\n"
-    prompt += "\n现在请输出纯 Verilog 代码（不要 markdown 标记）："
-    return prompt
+    return _build(ir_json, extra, rtl_language)
 
 
 def _extract_verilog(text: str) -> str:
@@ -150,8 +205,395 @@ def _extract_verilog(text: str) -> str:
     return text.strip()
 
 
+def _inject_default_policy_notes(data: dict) -> None:
+    """默认策略注入器：检测 IR 缺省的硬件参数，逐条追加 ⚠️ 声明到 notes。
+
+    规则（依据项目默认策略规范）：
+    - 时序逻辑（接口含 clk）：补复位方式 / 时钟边沿 / 时钟频率 / 使能极性 / 参数化声明
+    - 纯组合逻辑（无 clk）：不补时钟类声明，注明纯组合逻辑
+    - 溢出 / 输出逻辑等通用声明：按 constraints 实际值判断是否显式指定过
+    """
+    iface = data.get("interface_def") or []
+    if not isinstance(iface, list):
+        return
+
+    # 检测是否有时钟信号
+    clk_keywords = ("clk", "clock", "clk_i", "sys_clk", "aclk")
+    has_clock = any(
+        isinstance(s, dict) and str(s.get("name", "")).lower().startswith(clk_keywords)
+        for s in iface
+    )
+    notes = data.get("notes") or ""
+    c = data.get("constraints")
+    if not isinstance(c, dict):
+        c = {}  # 防御：模型可能输出 constraints 为 list
+
+    # ── 通用声明（时序/组合都适用）──
+    # 是否有算术/数据运算（有输出数据信号或数据流逻辑）
+    outputs = [s for s in iface if isinstance(s, dict) and s.get("direction") in ("output", "inout")]
+    cdf_data = data.get("control_data_flow")
+    if not isinstance(cdf_data, dict):
+        cdf_data = {}
+    has_arith = bool(cdf_data.get("data_path_logic")) or len(outputs) > 0
+
+    # 约束排他：constraints 已显式锁定某参数时，严禁注入冲突的默认 ⚠️ 声明
+    overflow_locked = c.get("overflow_handling") not in (None, "wrap")  # saturate/carry_out/trap = 用户显式指定
+    signed_locked = (
+        str(c.get("arithmetic_type") or "").lower() in ("signed", "unsigned")
+        or any(isinstance(s, dict) and s.get("signed") is True for s in iface)
+    )
+
+    # 溢出行为：有输出数据信号、未声明、且未被显式锁定 → 默认 wrap（不写 notes，值本身已说明）
+    if has_arith and not overflow_locked and c.get("overflow_handling") not in (None, ""):
+        pass  # sanitize 已兜底为 wrap，值本身就表达了默认行为
+
+    # 数值符号：有算术运算、未声明、且未被显式锁定
+    if has_arith and not signed_locked and not _note_has(notes, ("符号", "有符号", "signed", "unsigned", "操作数符号")):
+        _append_note(data, "⚠️ 未指定操作数符号类型")
+
+    # 位宽缺失：接口存在 width=0 的数据信号且未声明（排除 clk/rst/使能等默认 1 位信号）
+    _ctrl_names = ("clk", "clock", "clk_i", "sys_clk", "aclk", "rst", "rst_n", "reset", "en", "enable", "en_n", "ce", "valid", "ready")
+    missing_width = [
+        s.get("name", "") for s in iface
+        if isinstance(s, dict) and s.get("width") in (0, None, "")
+        and str(s.get("name", "")).lower() not in _ctrl_names
+    ]
+    if missing_width and not _note_has(notes, ("位宽", "宽度")):
+        _append_note(data, f"⚠️ 未指定 {'、'.join(missing_width[:3])} 位宽")
+
+    # 参数化：未声明 → 标记
+    if not _note_has(notes, ("parameter", "参数化")):
+        _append_note(data, "⚠️ 未指定参数化需求")
+
+    if (data.get('timing_fsm') or {}).get('fsm_states'):
+        if not has_clock:
+            _append_note(data, '⚠️ FSM 时钟未指定，请明确时钟信号与边沿')
+        return
+    if not has_clock:
+        has_rst = any(
+            isinstance(s, dict) and str(s.get("name", "")).lower().startswith(("rst", "reset", "rst_n"))
+            for s in iface
+        )
+        if has_rst:
+            _append_note(data, "⚠️ 存在复位信号但未检测到时钟，请确认复位方式")
+        logger.info("Sanitize: 纯组合逻辑默认策略注入完成")
+        return  # 纯组合逻辑：不注入时钟类声明（复位/边沿/频率/打拍无意义）
+
+    # ── 时序逻辑专属声明 ──
+    # 复位方式
+    rb = str(c.get("reset_behavior", "") or "")
+    if rb and rb not in ("async_active_low", "async_active_high", "sync_active_low", "sync_active_high"):
+        pass  # 已在 sanitize 兜底
+    if not _note_has(notes, ("复位方式", "复位", "reset")):
+        _append_note(data, "⚠️ 未指定复位方式")
+
+    # 时钟边沿
+    if not _note_has(notes, ("时钟边沿", "上升沿", "下降沿")):
+        _append_note(data, "⚠️ 未指定时钟边沿")
+
+    # 时钟频率
+    freq = c.get("clock_frequency_mhz")
+    if (freq is None or (isinstance(freq, (int, float)) and freq <= 0)) and not _note_has(notes, ("时钟频率", "MHz", "Hz")):
+        _append_note(data, "⚠️ 未指定时钟频率")
+
+    # 使能/控制信号极性
+    has_ctrl = any(
+        isinstance(s, dict) and str(s.get("name", "")).lower() in ("en", "enable", "en_n", "valid", "wen", "ren", "ce")
+        for s in iface
+    )
+    if has_ctrl and not _note_has(notes, ("极性", "有效电平", "高电平", "低电平有效")):
+        _append_note(data, "⚠️ 未指定控制信号极性")
+
+    # 输出逻辑类型
+    if outputs and not _note_has(notes, ("输出逻辑", "打拍", "寄存器输出", "registered")):
+        _append_note(data, "⚠️ 未指定输出逻辑类型")
+
+    logger.info(f"Sanitize: 默认策略注入完成，notes_len={len(data.get('notes') or '')}")
+
+
+def _append_note(data: dict, text: str) -> None:
+    """向 notes 追加一条声明（用分号分隔）"""
+    cur = (data.get("notes") or "").strip()
+    if cur:
+        data["notes"] = f"{cur}；{text}"
+    else:
+        data["notes"] = text
+
+
+def _note_has(notes: str, keywords: tuple) -> bool:
+    """notes 是否已包含任一关键词"""
+    return any(k in notes for k in keywords)
+
+
+def _strip_reset_ternary(expr: str) -> str:
+    """剥离开头的复位判断三目表达式：(!rst_n) ? A : B 或 rst_n ? A : B → 保留冒号后的部分。
+
+    括号深度感知：正确处理 true 分支内嵌套三目（如 (!rst_n) ? 8'd0 : (en ? a : b)）。
+    规则：dataPath 已含复位触发沿（negedge rst_n），复位分支由 RTL 生成器根据 constraints
+    自动处理，表达式内严禁重复嵌套复位判断。
+    """
+    m = re.match(r'^\s*\(?\s*(?:!?\s*rst_n?|!?\s*reset)\s*\)?\s*\?\s*', expr)
+    if not m:
+        return expr
+    rest = expr[m.end():]
+    depth = 0
+    for i, ch in enumerate(rest):
+        if ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth -= 1
+        elif ch == ':' and depth == 0:
+            return rest[i + 1:].strip()
+    return expr  # 未找到冒号，保守保留原样
+
+
+def _sanitize_ir_data(data: dict) -> dict:
+    """后端硬校验：自动修复 IR 中的 C 语言语法污染、虚构信号名、漏报默认策略"""
+    import re
+
+    # 防御：interface_def 项必须是 dict，否则过滤
+    if "interface_def" in data and isinstance(data["interface_def"], list):
+        data["interface_def"] = [x for x in data["interface_def"] if isinstance(x, dict)]
+
+    # 防御：constraints 必须是 dict（模型可能输出 list 或 None）
+    if "constraints" in data:
+        if isinstance(data["constraints"], list):
+            data["constraints"] = data["constraints"][0] if data["constraints"] and isinstance(data["constraints"][0], dict) else {}
+            logger.info(f"Sanitize: constraints 为 list，已转为 dict")
+        elif data["constraints"] is None:
+            data["constraints"] = {}
+
+    # 防御：control_data_flow / timing_fsm 必须是 dict（模型可能输出 [] 或 None）
+    if "control_data_flow" in data and not isinstance(data["control_data_flow"], dict):
+        data["control_data_flow"] = {} if data["control_data_flow"] is None else {}
+        logger.info(f"Sanitize: control_data_flow 非 dict，已重置为 {{}}")
+    if "timing_fsm" in data and not isinstance(data["timing_fsm"], dict):
+        data["timing_fsm"] = {}
+        logger.info(f"Sanitize: timing_fsm 非 dict，已重置为 {{}}")
+
+    # 1. 修复控制流中的敏感列表语法
+    _cdf0 = data.get("control_data_flow")
+    if not isinstance(_cdf0, dict):
+        _cdf0 = {}  # 防御：模型可能输出 control_data_flow 为 [] 或 None
+    for cdf in (_cdf0.get("trigger_sources") or []):
+        if not isinstance(cdf, dict): continue
+        dp = cdf.get("trigger_condition", "")
+        if dp:
+            dp = re.sub(r'posedge\((.*?)\)', r'posedge \1', dp)
+            dp = re.sub(r'negedge\((.*?)\)', r'negedge \1', dp)
+            dp = dp.replace("||", "or").replace("&&", "and")
+            cdf["trigger_condition"] = dp
+        # logic_description 统一清洗为纯表达式（RHS）：
+        # 1) 去掉 "assign" 前缀
+        # 2) 去掉行首赋值前缀（sum = / sum <= / dout <=），排除 == 比较
+        # 3) 剥离开头嵌套的复位判断三目（dataPath 已含 negedge rst_n，复位分支由生成器处理）
+        # 4) 去掉句尾分号
+        ld = cdf.get("logic_description", "")
+        if ld:
+            cleaned_ld = re.sub(r'^\s*assign\s+', '', ld)
+            # 行首赋值前缀：word = / word <=（排除 ==）
+            cleaned_ld = re.sub(r'^[\w\[\]:]+\s*(?:<=|(?<!=)=(?!=))\s*', '', cleaned_ld)
+            # 剥离开头嵌套的复位判断三目（括号深度感知，正确处理嵌套三目内的 :）
+            cleaned_ld = _strip_reset_ternary(cleaned_ld)
+            cleaned_ld = re.sub(r';\s*$', '', cleaned_ld).strip()
+            if cleaned_ld != ld:
+                cdf["logic_description"] = cleaned_ld
+                logger.info(f"Sanitize: logic_description 清洗 '{ld[:40]}' → '{cleaned_ld[:40]}'")
+
+    # 1.5 data_path_logic / trigger_sources 字段归一化（模型常输出逻辑字段名变体）
+    _cdf = data.get("control_data_flow")
+    if isinstance(_cdf, dict):
+        dpl = _cdf.get("data_path_logic")
+        if isinstance(dpl, list):
+            norm_dpl = []
+            for i, item in enumerate(dpl):
+                if not isinstance(item, dict):
+                    continue
+                # name 缺失：取 logic_type / signal_name / 生成 dp_N
+                if not item.get("name"):
+                    item["name"] = item.get("logic_type") or item.get("signal_name") or f"dp_{i+1}"
+                # expression 缺失：取 data_path / logic / hdl
+                if not item.get("expression"):
+                    item["expression"] = item.get("data_path") or item.get("logic") or item.get("hdl") or ""
+                # description 缺失：取 description 或留空
+                if not item.get("description"):
+                    item["description"] = item.get("desc") or ""
+                # 清洗 expression：去 assign/<=/分号，与 trigger_sources 一致
+                expr = item.get("expression", "")
+                if expr:
+                    cleaned = re.sub(r'^\s*assign\s+', '', expr)
+                    cleaned = re.sub(r'^[\w\[\]:]+\s*(?:<=|(?<!=)=(?!=))\s*', '', cleaned)
+                    cleaned = _strip_reset_ternary(cleaned)
+                    cleaned = re.sub(r';\s*$', '', cleaned).strip()
+                    if cleaned != expr:
+                        item["expression"] = cleaned
+                        logger.info(f"Sanitize: dp_expression 清洗 '{expr[:40]}' → '{cleaned[:40]}'")
+                # 清理非标准字段
+                for k in ("logic_type", "data_path", "logic", "hdl", "desc"):
+                    item.pop(k, None)
+                norm_dpl.append(item)
+            _cdf["data_path_logic"] = norm_dpl
+        ts = _cdf.get("trigger_sources")
+        if isinstance(ts, list):
+            norm_ts = []
+            for i, item in enumerate(ts):
+                if not isinstance(item, dict):
+                    continue
+                # signal_name 缺失：取 signal / trigger_source / out_signal
+                if not item.get("signal_name"):
+                    item["signal_name"] = item.get("signal") or item.get("trigger_source") or item.get("out_signal") or f"sig_{i+1}"
+                if not item.get("trigger_condition"):
+                    item["trigger_condition"] = item.get("condition") or item.get("trigger") or ""
+                if not item.get("logic_description"):
+                    item["logic_description"] = item.get("description") or item.get("logic_desc") or ""
+                for k in ("signal", "trigger_source", "out_signal", "condition", "trigger", "description", "logic_desc"):
+                    item.pop(k, None)
+                norm_ts.append(item)
+            _cdf["trigger_sources"] = norm_ts
+
+        # 1.6 trigger_sources 兜底：为空但有 data_path_logic 或输出信号 → 自动生成
+        #     （flash 等模型常只生成 data_path_logic，导致前端 ③ 表格为空、RTL 生成缺驱动逻辑）
+        #     Fail-Fast：没有真实算式（expression）的兜底项**不生成**，拒绝空 logic_description 占位透传
+        ts_list = _cdf.get("trigger_sources") or []
+        if not ts_list:
+            dpl_list = _cdf.get("data_path_logic") or []
+            iface_list = data.get("interface_def") or []
+            outputs = [s.get("name", "") for s in iface_list if isinstance(s, dict) and s.get("direction") in ("output", "inout")]
+            if outputs:
+                generated = []
+                for out in outputs:
+                    # 找匹配的 data_path_logic 项（name 相同 或 expression 含输出名）
+                    match = next(
+                        (d for d in dpl_list if isinstance(d, dict)
+                         and (d.get("name") == out or out in str(d.get("expression", "")))),
+                        None,
+                    )
+                    # 只有 data_path_logic 有真实算式/描述时才生成；没有则跳过（拒绝空占位）
+                    if not match:
+                        continue
+                    desc = match.get("expression") or match.get("description") or ""
+                    desc = re.sub(r"^\s*assign\s+", "", desc).strip()
+                    desc = desc.rstrip(";").strip()
+                    if not desc:
+                        continue  # 无真实逻辑内容，不生成空占位
+                    generated.append({
+                        "signal_name": out,
+                        "trigger_condition": "组合逻辑",
+                        "source_signals": [],
+                        "logic_description": desc,
+                    })
+                if generated:
+                    _cdf["trigger_sources"] = generated
+                    logger.info(f"Sanitize: trigger_sources 兜底生成 {len(generated)} 条（含真实算式）")
+
+    # 2. 校验 triggerSource 是否为合法信号名，虚构名回退到第一个输出信号
+    valid_signals = [s.get("name", "") for s in (data.get("interface_def") or [])]
+    outputs = [s.get("name", "") for s in (data.get("interface_def") or [])
+               if isinstance(s, dict) and s.get("direction") in ("output", "inout")]
+    for cdf in (_cdf0.get("trigger_sources") or []):
+        ts = cdf.get("signal_name", "")
+        if ts and ts not in valid_signals:
+            # 允许次态寄存器名（以 _next 结尾）
+            if not ts.endswith("_next") and outputs:
+                cdf["signal_name"] = outputs[0]
+                logger.info(f"Sanitize: 虚构信号 '{ts}' 修正为 '{outputs[0]}'")
+
+    # 3. 默认策略注入：检测缺省参数，逐条追加 ⚠️ 声明（时序逻辑才加时钟类声明）
+    _inject_default_policy_notes(data)
+
+    # 4. 时钟频率兜底：若为 0 或 null（纯组合逻辑设错），给默认值
+    clk_keywords = ("clk", "clock", "clk_i", "sys_clk", "aclk")
+    has_clock = any(
+        isinstance(s, dict) and str(s.get("name", "")).lower().startswith(clk_keywords)
+        for s in data.get("interface_def") or []
+    )
+
+    has_fsm = bool((data.get('timing_fsm') or {}).get('fsm_states') or (data.get('timing_fsm') or {}).get('fsm_transitions'))
+    if "constraints" in data and isinstance(data["constraints"], dict):
+        c = data["constraints"]
+        freq = c.get("clock_frequency_mhz")
+        if has_fsm:
+            c.setdefault('clock_frequency_mhz', None)
+            c.setdefault('reset_behavior', 'unspecified')
+        elif has_clock:
+            # 时序逻辑：无效/缺失 → 默认 50MHz
+            if freq is None or (isinstance(freq, (int, float)) and freq <= 0):
+                c["clock_frequency_mhz"] = 50.0
+                logger.info("Sanitize: 存在时钟信号，自动补全 clock_frequency_mhz = 50.0")
+        else:
+            # 纯组合逻辑：显式设 0（无时钟），避免 None 触发校验
+            if freq is None:
+                c["clock_frequency_mhz"] = 0
+                logger.info("Sanitize: 纯组合逻辑，clock_frequency_mhz 设为 0")
+        # 枚举最终兜底（防 Pydantic 崩溃）
+        if has_fsm:
+            pass
+        elif not has_clock:
+            # 纯组合逻辑：无寄存器，overflow/reset 不适用
+            if c.get("overflow_handling") not in ("wrap", "saturate", "carry_out", "trap"):
+                c["overflow_handling"] = "unspecified"
+            c["reset_behavior"] = "unspecified"
+            c["reset_value"] = ""
+        else:
+            if c.get("overflow_handling") not in ("wrap", "saturate", "carry_out", "trap"):
+                c["overflow_handling"] = "wrap"
+            if c.get("reset_behavior") not in ("async_active_low", "async_active_high", "sync_active_low", "sync_active_high"):
+                c["reset_behavior"] = "async_active_low"
+        # 时序逻辑：reset_value 裸数字 → 推断位宽并格式化
+        if has_clock:
+            rv = str(c.get("reset_value") or "")
+            if re.fullmatch(r'\d+', rv):
+                # 推断主数据信号位宽（排除控制类信号）
+                width = None
+                for s in data.get("interface_def") or []:
+                    if not isinstance(s, dict): continue
+                    if s.get("direction") not in ("output", "inout"): continue
+                    if str(s.get("name", "")).lower() in ("en", "ce"): continue
+                    if "valid" in str(s.get("name", "")).lower() or "ready" in str(s.get("name", "")).lower(): continue
+                    w = s.get("width")
+                    if isinstance(w, int) and w and w > 1:
+                        width = max(width or 0, w)
+                w = width or 32
+                c["reset_value"] = f"{w}'d{int(rv)}"
+                logger.info(f"Sanitize: reset_value 裸数字 '{rv}' 格式化为 '{c['reset_value']}'")
+
+    # 6. timing_fsm 字段格式规范化（模型可能输出字符串状态/from-to 字段）
+    if "timing_fsm" in data and isinstance(data["timing_fsm"], dict):
+        tfsm = data["timing_fsm"]
+        # fsm_states: ["RECV"] → [{"name": "RECV", "description": ""}]
+        states = tfsm.get("fsm_states") or []
+        norm_states = []
+        for s in states:
+            if isinstance(s, str):
+                norm_states.append({"name": s, "description": ""})
+            elif isinstance(s, dict):
+                norm_states.append(s)
+        tfsm["fsm_states"] = norm_states
+        # fsm_transitions: {from, to, condition} → {from_state, to_state, condition}
+        trans = tfsm.get("fsm_transitions") or []
+        norm_trans = []
+        for t in trans:
+            if not isinstance(t, dict):
+                continue
+            nt = {}
+            if "from_state" in t: nt["from_state"] = t["from_state"]
+            elif "from" in t: nt["from_state"] = t["from"]
+            if "to_state" in t: nt["to_state"] = t["to_state"]
+            elif "to" in t: nt["to_state"] = t["to"]
+            if "condition" in t: nt["condition"] = t["condition"]
+            if nt.get("from_state") and nt.get("to_state"):
+                norm_trans.append(nt)
+        tfsm["fsm_transitions"] = norm_trans
+        logger.info(f"Sanitize: timing_fsm states={len(norm_states)}, transitions={len(norm_trans)}")
+
+    return data
+
+
 def _parse_ir_json(raw_json: str) -> HardwareIR:
     """将 LLM 返回的 JSON 字符串解析为 HardwareIR，失败抛出 ValueError"""
+
+    if not raw_json or not raw_json.strip():
+        raise ValueError("LLM 返回了空内容。可能是模型不支持 JSON 模式，请尝试更换模型（如 deepseek-chat）或检查 API Key 是否有效。")
 
     # 预处理：移除 markdown 代码块标记
     cleaned = raw_json.strip()
@@ -163,6 +605,16 @@ def _parse_ir_json(raw_json: str) -> HardwareIR:
         try:
             data = json.loads(cleaned)
             _normalize_ir_fields(data)
+            before = len(data.get("interface_def") or []) if isinstance(data.get("interface_def"), list) else -1
+            _sanitize_ir_data(data)   # 后端硬校验兜底
+            after = len(data.get("interface_def") or []) if isinstance(data.get("interface_def"), list) else -1
+            if before != after or before <= 0:
+                logger.info(f"IR data: interface_def before={before} after={after}, top_keys={list(data.keys())[:8]}")
+
+            # 校验：interface_def 必须非空，否则视为无效结果，触发重试
+            if after <= 0:
+                raise ValueError("LLM 返回的 IR 缺少接口信号 (interface_def 为空)，可能被截断")
+
             return HardwareIR(**data)
         except json.JSONDecodeError as e:
             if attempt == 0:
@@ -180,7 +632,9 @@ def _parse_ir_json(raw_json: str) -> HardwareIR:
                     except (json.JSONDecodeError, ValueError):
                         pass
                 raise ValueError(f"无法解析 LLM 返回的 JSON: {e}\n原始内容前500字: {raw_json[:500]}")
-
+        except ValidationError as e:
+            logger.warning(f"IR schema validation failed: {str(e)[:200]}")
+            raise ValueError(f"IR 字段类型或结构不符合 schema: {str(e)[:300]}") from e
     raise ValueError(f"JSON 解析失败: {raw_json[:500]}")
 
 
@@ -193,6 +647,352 @@ def _repair_json(text: str) -> str:
     return text
 
 
+def _parse_ir_with_retry(client, model_name: str, messages: list, max_retries: int = 2) -> HardwareIR:
+    """
+    解析 LLM 输出的 HardwareIR JSON，失败时自动纠错重试。
+
+    机制：解析失败后，把错误信息拼接到 prompt 中，调用 JSON 修复专家模型
+    重新生成合法 JSON。重试 max_retries 次仍失败则抛出 ValueError。
+    """
+    from prompts import JSON_REPAIR_SYSTEM
+
+    last_error = None
+    raw = ""
+    # 保留原始 messages（含 NL2IR system prompt 和用户需求），供重试时追加
+    original_messages = list(messages)
+    for attempt in range(max_retries + 1):
+        try:
+            response = client.chat.completions.create(
+                model=model_name,
+                messages=messages,
+                temperature=0.2,
+                max_tokens=8192,
+                response_format={"type": "json_object"},
+            )
+            raw = (response.choices[0].message.content or "").strip()
+            if not raw:
+                raise ValueError("LLM 返回了空内容（模型生成失败）")
+            return _parse_ir_json(raw)
+        except (ValueError, ValidationError, KeyError, TypeError, AttributeError) as e:
+            last_error = e
+            logger.info(f"IR parse attempt {attempt+1} failed: {e}")
+            if attempt < max_retries:
+                # 重试：保留原始 NL2IR 上下文（让模型知道硬件需求），追加错误反馈
+                messages = list(original_messages)
+                messages.append({
+                    "role": "user",
+                    "content": (
+                        f"注意：你上一次的输出解析失败，错误信息：{str(e)[:300]}\n"
+                        f"你上一次的输出是：{raw[:1000] if raw else '（空）'}\n\n"
+                        "请根据**【原始用户需求】**重新输出完整的 HardwareIR JSON，"
+                        "必须包含非空的 interface_def（至少 clk、rst_n 及核心信号），不要遗漏任何字段。"
+                    ),
+                })
+    raise ValueError(f"IR 解析连续 {max_retries+1} 次失败: {last_error}")
+
+
+def _extract_json_block(text: str) -> dict:
+    """从 LLM 输出中提取 JSON 对象（支持先分析后 JSON 的 CoT 输出）"""
+    candidates = []
+    # 优先提取 ```json ... ``` 代码块
+    match = re.search(r"```(?:json)?\s*\n([\s\S]*?)```", text)
+    if match:
+        candidates.append(match.group(1).strip())
+    # 否则提取最大的 {...} 块
+    match = re.search(r"\{[\s\S]*\}", text)
+    if match:
+        candidates.append(match.group())
+
+    for cand in candidates:
+        try:
+            return json.loads(cand)
+        except json.JSONDecodeError:
+            # 尝试修复常见语法错误后重试
+            try:
+                return json.loads(_repair_json(cand))
+            except json.JSONDecodeError:
+                continue
+    raise ValueError(f"无法从输出中提取 JSON: {text[:200]}")
+
+
+async def _nl_to_ir_two_phase(client, model_name: str, user_message: str, total_timeout: float = NL2IR_TOTAL_TIMEOUT) -> HardwareIR:
+    try:
+        return await asyncio.wait_for(_nl_to_ir_two_phase_impl(client, model_name, user_message), total_timeout)
+    except asyncio.TimeoutError:
+        raise ValueError("硬件规格提取超过总时间限制，请稍后重试或更换模型。") from None
+
+
+async def _nl_to_ir_two_phase_impl(client, model_name: str, user_message: str) -> HardwareIR:
+    """
+    两阶段串行 Agent 提取：
+    Phase 1 — 提取 interface_def + constraints（允许 CoT，先分析后 JSON）
+    Phase 2 — 以 Phase 1 的端口列表为强约束，推导 timing_fsm + control_data_flow
+    """
+    from prompts import NL2IR_PHASE1_SYSTEM, NL2IR_PHASE2A_FSM, NL2IR_PHASE2B_DATAPATH, NL2IR_PHASE2_SYSTEM, NL2IR_PHASE2_SYSTEM_LITE
+
+    # ===== Phase 1: 接口 + 约束 =====
+    phase1_messages = [
+        {"role": "system", "content": NL2IR_PHASE1_SYSTEM},
+        {"role": "user", "content": f"请分析以下硬件需求并提取接口与约束：\n\n{user_message}"},
+    ]
+    phase1_data = None
+    # Phase 1 用 90 秒超时：flash 等轻量模型接口提取实测需 25~60 秒，给足时间
+    # （Phase 1 是关键步骤且相对简单，超时直接报错会让用户连降级弹窗都看不到）
+    fast_client = client.with_options(timeout=90.0, max_retries=0)
+    for attempt in range(1):
+        try:
+            resp = await _timed_completion(fast_client, f"nl2ir.phase1.attempt{attempt + 1}",
+                model=model_name, messages=phase1_messages, temperature=0.2, max_tokens=8192,
+                response_format={"type": "json_object"},
+            )
+        except (APITimeoutError, APIConnectionError) as e:
+            raise ValueError(
+                "模型响应超时（90 秒未返回结果）。当前模型或网络对接口提取响应过慢，"
+                "请稍后重试；若频繁超时建议更换更强的模型（如 deepseek-v4-pro）。"
+            )
+        raw = (resp.choices[0].message.content or "").strip()
+        if not raw:
+            logger.warning(f"Phase1 attempt {attempt+1} empty")
+            continue
+        try:
+            phase1_data = _extract_json_block(raw)
+            break
+        except Exception as e:
+            logger.warning(f"Phase1 attempt {attempt+1} parse failed: {e}")
+    if not phase1_data:
+        raise ValueError("Phase 1 提取失败：模型未返回有效接口定义")
+
+    # 规范化 Phase 1 结果
+    if "interface_def" not in phase1_data and "interfaceDefs" in phase1_data:
+        phase1_data["interface_def"] = phase1_data.pop("interfaceDefs")
+    if "constraints" not in phase1_data:
+        phase1_data["constraints"] = {}
+    iface = phase1_data.get("interface_def") or []
+    if not iface:
+        raise ValueError("Phase 1 提取失败：接口定义为空")
+
+    # 提取行为摘要（Phase 1 → Phase 2 的语义桥梁）
+    bs_raw = phase1_data.get("behavior_summary", {})
+    if isinstance(bs_raw, dict) and bs_raw:
+        behavior = json.dumps(bs_raw, ensure_ascii=False, indent=2)
+    else:
+        behavior = str(bs_raw or user_message)
+    # constraints 也显式传给 Phase 2
+    constraints_json = json.dumps(phase1_data.get("constraints", {}), ensure_ascii=False, indent=1)
+
+    # ===== Phase 2: FSM + 数据流 =====
+    iface_json = json.dumps(iface, ensure_ascii=False, indent=1)
+    # flash 等轻量模型用精简版（禁 CoT 直接 JSON，降低思考载荷）
+    is_lite = 'flash' in model_name.lower()
+
+    # 纯组合逻辑检测：接口无时钟 **且** 需求文本无时序关键词 → 才是纯组合逻辑
+    # （需求含"累加/计数/握手/状态机"等即使没明说 clk，也是时序设计，必须走时序分支）
+    clk_keywords = ("clk", "clock", "clk_i", "sys_clk", "aclk")
+    has_clock = any(
+        str(s.get("name", "")).lower().startswith(clk_keywords)
+        for s in iface if isinstance(s, dict)
+    ) or any(
+        str(getattr(s, "name", "")).lower().startswith(clk_keywords)
+        for s in iface if hasattr(s, "name")
+    )
+    timing_hint_keywords = ("累加", "计数", "count", "acc", "握手", "valid", "ready",
+                            "状态机", "fsm", "等待", "完成", "寄存器", "reg", "打拍",
+                            "使能", "enable", "en", "时序", "流水", "pipeline",
+                            "递增", "decrement", "递减", "移位", "shift")
+    msg_lower = user_message.lower()
+    has_timing_hint = any(k in msg_lower for k in timing_hint_keywords)
+    if not has_clock and not has_timing_hint:
+        # 纯组合逻辑：FSM 必然为空，但数据流必须推导（如 sum=a+b）
+        logger.info(f"Phase2 纯组合逻辑（无时钟）：跳过 FSM，仅推导数据流")
+        phase2_data = None
+        phase2_raw = ""
+        phase2_timeout = False
+        from prompts import NL2IR_PHASE2_SYSTEM  # 用完整版（要求 trigger_sources + data_path_logic 都含算式）
+        comb_sys = (NL2IR_PHASE2_SYSTEM
+                    .replace("__BEHAVIOR_SUMMARY__", behavior)
+                    .replace("__CONSTRAINTS_JSON__", constraints_json)
+                    .replace("__INTERFACE_JSON__", iface_json))
+        comb_messages = [
+            {"role": "system", "content": comb_sys},
+            {"role": "user", "content": f"该设计为纯组合逻辑（无时钟、无状态机）。请推导 control_data_flow：每个输出信号一条 trigger_source（signal_name 填输出信号名，logic_description 只写纯表达式如 'a + b'，trigger_condition 填 '组合逻辑'）；完整赋值语句放 data_path_logic 的 expression。timing_fsm 置空。\n\n原始需求：{user_message}"},
+        ]
+        fast_client = client.with_options(timeout=25.0, max_retries=0)
+        try:
+            resp = await _timed_completion(fast_client, "nl2ir.phase2.combinational",
+                model=model_name, messages=comb_messages, temperature=0.2, max_tokens=8000,
+                response_format={"type": "json_object"},
+            )
+            raw = (resp.choices[0].message.content or "").strip()
+            phase2_raw = raw
+            if raw:
+                comb_data = _extract_json_block(raw)
+                cdf = comb_data.get("control_data_flow", comb_data)
+                if not isinstance(cdf, dict):
+                    cdf = {}
+                phase2_data = {
+                    "timing_fsm": {"pipeline_stages": 0, "fsm_states": [], "fsm_transitions": []},
+                    "control_data_flow": cdf,
+                }
+                logger.info(f"Phase2 组合逻辑数据流推导成功: triggers={len(cdf.get('trigger_sources', []))}, datapath={len(cdf.get('data_path_logic', []))}")
+            else:
+                logger.warning(f"Phase2 组合逻辑数据流返回空")
+        except (APITimeoutError, APIConnectionError) as e:
+            # 组合逻辑数据流失败不触发降级弹窗（简单需求，静默空兜底）
+            logger.warning(f"Phase2 组合逻辑数据流失败（不弹窗）: {e}")
+        if not phase2_data:
+            # 兜底：从接口定义自动生成基础 control_data_flow
+            outputs = [s for s in iface if s.get("direction") == "output"]
+            triggers = []
+            datapath = []
+            for out in outputs:
+                name = out.get("name", "")
+                # 找同名 data_path_logic
+                dp_item = {"name": name, "expression": f"// TODO: define logic for {name}", "description": f"输出信号 {name} 的驱动逻辑"}
+                datapath.append(dp_item)
+                triggers.append({"signal_name": name, "trigger_condition": "组合逻辑", "logic_description": f"{name} 的组合逻辑表达式"})
+            phase2_data = {"timing_fsm": {"pipeline_stages": 0, "fsm_states": [], "fsm_transitions": []},
+                           "control_data_flow": {"trigger_sources": triggers, "data_path_logic": datapath}}
+            logger.info(f"组合逻辑：自动生成兜底 control_data_flow, outputs={len(outputs)}")
+    else:
+        logger.info(f"Phase2 {'LITE' if is_lite else 'FULL'} for model={model_name}")
+        # ===== Phase 2: 一次调用（简单需求直接成功，快）=====
+        phase2_sys = (NL2IR_PHASE2_SYSTEM_LITE if is_lite else NL2IR_PHASE2_SYSTEM).replace("__BEHAVIOR_SUMMARY__", behavior).replace("__CONSTRAINTS_JSON__", constraints_json).replace("__INTERFACE_JSON__", iface_json)
+        phase2_client = client.with_options(timeout=120.0 if is_lite else 90.0, max_retries=0)
+        phase2_data = None
+        try:
+            resp = await _timed_completion(phase2_client, "nl2ir.phase2",
+                model=model_name, temperature=0.2, max_tokens=12000,
+                messages=[{"role":"system","content":phase2_sys},{"role":"user","content":user_message}],
+                response_format={"type":"json_object"},
+            )
+            raw = (resp.choices[0].message.content or "").strip()
+            if raw:
+                phase2_data = _extract_json_block(raw)
+                logger.info(f"Phase2 one-shot: keys={list(phase2_data.keys())[:4]}")
+        except (APITimeoutError, APIConnectionError, asyncio.TimeoutError) as e:
+            logger.warning("Phase2 one-shot 失败: %s", type(e).__name__)
+            raise ValueError("数据流推导超时或连接失败，未生成完整 IR，请稍后重试。") from None
+
+        # ===== 降级：Phase 2a(FSM) + 2b(数据流) 拆分 =====
+        if not phase2_data:
+            logger.info("Phase2 降级到拆分模式")
+            fsm_sys = NL2IR_PHASE2A_FSM.replace("__BEHAVIOR_SUMMARY__", behavior).replace("__INTERFACE_JSON__", iface_json)
+            fsm_client = client.with_options(timeout=120.0 if is_lite else 90.0, max_retries=0)
+            fsm_data = {}
+            try:
+                resp = await _timed_completion(fsm_client, "nl2ir.phase2a",
+                    model=model_name, temperature=0.2, max_tokens=4000,
+                    messages=[{"role":"system","content":fsm_sys},{"role":"user","content":user_message}],
+                    response_format={"type":"json_object"},
+                )
+                raw = (resp.choices[0].message.content or "").strip()
+                if raw:
+                    fsm_data = _extract_json_block(raw)
+                    logger.info(f"Phase2a FSM: states={len(fsm_data.get('fsm_states',[]))}, trans={len(fsm_data.get('fsm_transitions',[]))}")
+            except (UpstreamBusy, APIError):
+                raise
+            except Exception as e:
+                logger.warning(f"Phase2a 失败: {e}")
+
+            fsm_json = json.dumps(fsm_data, ensure_ascii=False) if fsm_data else "{}"
+            dp_sys = NL2IR_PHASE2B_DATAPATH.replace("__BEHAVIOR_SUMMARY__", behavior).replace("__INTERFACE_JSON__", iface_json).replace("__FSM_JSON__", fsm_json)
+            dp_client = client.with_options(timeout=120.0 if is_lite else 90.0, max_retries=0)
+            try:
+                resp = await _timed_completion(dp_client, "nl2ir.phase2b",
+                    model=model_name, temperature=0.2, max_tokens=12000,
+                    messages=[{"role":"system","content":dp_sys},{"role":"user","content":user_message}],
+                    response_format={"type":"json_object"},
+                )
+                raw = (resp.choices[0].message.content or "").strip()
+                if raw:
+                    dp_data = _extract_json_block(raw)
+                    phase2_data = {
+                        "timing_fsm": fsm_data if fsm_data else {"pipeline_stages": 0, "fsm_states": [], "fsm_transitions": []},
+                        "control_data_flow": dp_data if isinstance(dp_data, dict) else {},
+                    }
+                    logger.info(f"Phase2b datapath: triggers={len(dp_data.get('trigger_sources',[]))}, datapath={len(dp_data.get('data_path_logic',[]))}")
+            except (UpstreamBusy, APIError):
+                raise
+            except Exception as e:
+                logger.warning(f"Phase2b 失败: {e}")
+
+        if not phase2_data:
+            raise ValueError(
+                "数据流推导失败：完整推导及拆分推导未返回有效结果，"
+                "请检查 API 连接及阶段耗时日志后重试。"
+            )
+
+    # 规范化：空数组转对象（模型可能输出 [] 而非 {}）
+    tfsm = phase2_data.get("timing_fsm") or {}
+    cdf = phase2_data.get("control_data_flow") or {}
+    if isinstance(tfsm, list):
+        tfsm = {"fsm_states": [], "fsm_transitions": [], "pipeline_stages": 0}
+    if isinstance(cdf, list):
+        cdf = {"trigger_sources": [], "data_path_logic": []}
+    if not isinstance(tfsm, dict):
+        tfsm = {}
+    if not isinstance(cdf, dict):
+        cdf = {}
+
+    # ===== 合并两阶段结果 =====
+    merged = {
+        **phase1_data,
+        "interface_def": iface,
+        "constraints": phase1_data.get("constraints", {}),
+        "timing_fsm": {**(phase1_data.get('timing_fsm') or {}), **tfsm},
+        "control_data_flow": cdf,
+        "behavior_summary": bs_raw if isinstance(bs_raw, dict) else {},
+    }
+
+    # ===== 需求关键词 → 约束强制锁定（代码级，不依赖模型自觉）=====
+    # 需求文本明确出现的关键词，直接覆盖 constraints 对应字段，防止模型偶发遗漏/倒退
+    if not isinstance(merged["constraints"], dict):
+        merged["constraints"] = {}
+    _msg = user_message.lower()
+    if any(k in _msg for k in ("饱和", "saturate", "饱和截断", "clamp", "saturation")):
+        merged["constraints"]["overflow_handling"] = "saturate"
+    elif any(k in _msg for k in ("回绕", "wrap", "wrap-around")):
+        merged["constraints"]["overflow_handling"] = "wrap"
+    elif any(k in _msg for k in ("进位", "carry_out", "溢出输出")):
+        merged["constraints"]["overflow_handling"] = "carry_out"
+    if "有符号" in _msg or re.search(r"\bsigned\b", _msg):
+        merged["constraints"]["arithmetic_type"] = "signed"
+    elif any(k in _msg for k in ("无符号", "unsigned")):
+        merged["constraints"]["arithmetic_type"] = "unsigned"
+    # Reset polarity is an independent specification; do not infer active-low from sync/async.
+
+    # ===== 最终交付校验（Fail-Fast）=====
+    # 非 partial 成功路径：control_data_flow 无任何有效算式 → 拒绝交付
+    ts_list = cdf.get("trigger_sources") or []
+    dp_list = cdf.get("data_path_logic") or []
+    has_valid_ts = any(
+        isinstance(t, dict) and (t.get("logic_description") or "").strip()
+        for t in ts_list
+    )
+    has_valid_dp = any(
+        isinstance(d, dict) and ((d.get("expression") or d.get("description") or "")).strip()
+        for d in dp_list
+    )
+    # 纯组合逻辑：只有 trigger_sources 也合法（表达式在 logic_description 里）
+    if not has_valid_ts and not has_valid_dp:
+        # 详细日志：定位到底哪个字段为空
+        ts_sample = [(t.get("signal_name"), repr(t.get("logic_description", "")[:40])) for t in (ts_list or [])[:3]]
+        dp_sample = [(d.get("name"), repr(d.get("expression", "")[:40]), repr(d.get("description", "")[:40])) for d in (dp_list or [])[:3]]
+        logger.warning(
+            f"Phase 2 交付校验失败：ts={len(ts_list)} dp={len(dp_list)} "
+            f"ts_sample={ts_sample} dp_sample={dp_sample}"
+        )
+        raise ValueError(
+            "数据流推导失败：模型未生成有效的 control_data_flow（trigger_sources / data_path_logic 无有效算式）。"
+            "这是返回内容缺失，不能据此判断模型能力；请检查阶段日志后重试。"
+        )
+
+    # 统一走 sanitize + normalize（含 id 注入、语法清洗、notes 回填）
+    _normalize_ir_fields(merged)
+    _sanitize_ir_data(merged)
+    return HardwareIR(**merged), None
+
+
 def _normalize_ir_fields(data: dict) -> dict:
     """将前端可能的字段名映射到 HardwareIR 字段，并修复常见类型错误"""
     # 修复 constraints 中的类型问题
@@ -203,12 +1003,36 @@ def _normalize_ir_fields(data: dict) -> dict:
             c["reset_value"] = str(c["reset_value"])
         # 修复 interface_def 中的 width 类型（LLM 可能返回字符串）
     if "interface_def" in data:
+        # 防御：过滤掉非 dict 的项（LLM 可能返回字符串数组）
+        data["interface_def"] = [item for item in data["interface_def"] if isinstance(item, dict)]
         for item in data["interface_def"]:
             if "width" in item and not isinstance(item["width"], int):
                 try:
                     item["width"] = int(item["width"])
                 except (ValueError, TypeError):
                     item["width"] = 0
+            # signed 自动补全：arithmetic_type=signed 且信号是数据类 → 设 signed=true
+            c = data.get("constraints", {}) if isinstance(data.get("constraints"), dict) else {}
+            arith = str(c.get("arithmetic_type", "")).lower()
+            if arith == "signed":
+                for item in data["interface_def"]:
+                    name = str(item.get("name", "")).lower()
+                    # 跳过时钟/复位/纯控制信号
+                    if name in ("clk", "clock", "rst", "rst_n", "reset", "en", "ce"):
+                        continue
+                    if "valid" in name or "ready" in name or "enable" in name or "interrupt" in name:
+                        continue
+                    if item.get("signed") is None and item.get("width", 0) > 1:
+                        item["signed"] = True
+            elif arith == "unsigned":
+                for item in data["interface_def"]:
+                    name = str(item.get("name", "")).lower()
+                    if name in ("clk", "clock", "rst", "rst_n", "reset", "en", "ce"):
+                        continue
+                    if "valid" in name or "ready" in name or "enable" in name or "interrupt" in name:
+                        continue
+                    if item.get("signed") is None and item.get("width", 0) > 1:
+                        item["signed"] = False
 
     # 修复 timing_fsm 中的 pipeline_stages 类型
     if "timing_fsm" in data and isinstance(data["timing_fsm"], dict):
@@ -285,6 +1109,45 @@ def _normalize_ir_fields(data: dict) -> dict:
             c["overflow_handling"] = c.pop("overflowHandling")
         if "resetBehavior" in c and "reset_behavior" not in c:
             c["reset_behavior"] = c.pop("resetBehavior")
+        # overflow_handling 变体归一化（模型常输出非枚举值）
+        _overflow_map = {
+            "carry_output": "carry_out",
+            "carryout": "carry_out",
+            "carry": "carry_out",
+            "saturating": "saturate",
+            "saturation": "saturate",
+            "clamp": "saturate",
+            "clamped": "saturate",
+            "truncate": "wrap",
+            "truncation": "wrap",
+            "wrap-around": "wrap",
+            "wraparound": "wrap",
+            "wrap_with_carry_out": "carry_out",
+            "wrap_with_carry": "carry_out",
+            "wrap_carry": "carry_out",
+            "wrapcarry": "carry_out",
+            "wrap_and_carry": "carry_out",
+            "none": "wrap",
+            "无": "wrap",
+            "无溢出": "wrap",
+            "trap_exception": "trap",
+            "exception": "trap",
+            "trap_on_overflow": "trap",
+        }
+        oh = c.get("overflow_handling")
+        if oh is not None:
+            key = str(oh).strip().lower()
+            if key in _overflow_map and str(oh) != _overflow_map[key]:
+                c["overflow_handling"] = _overflow_map[key]
+                logger.info(f"Sanitize: overflow_handling '{oh}' → '{c['overflow_handling']}'")
+        # reset_behavior 无效值（none/null/无/no_reset）→ 回退默认异步低电平
+        rb = c.get("reset_behavior")
+        if rb is not None and str(rb).strip().lower() in (
+            "none", "null", "无", "无复位", "无时钟", "no_reset", "noreset",
+            "no_reset_needed", "not_applicable", "n/a", "na", "不适用", "无需复位",
+        ):
+            c["reset_behavior"] = "async_active_low"
+            logger.info(f"Sanitize: reset_behavior 无效值 '{rb}' 修正为 async_active_low")
 
     # notes / exceptionLogic
     if "exceptionLogic" in data and "exception_logic" not in data:
@@ -311,6 +1174,9 @@ async def verify_auth(request: Request):
 # 认证依赖注入
 DependsOnAuth = Depends(verify_auth)
 
+from storage import create_storage_router
+app.include_router(create_storage_router(verify_auth, SKIP_AUTH))
+
 
 # ═══════════════════════════════════════════════════════════════
 # 路由
@@ -323,22 +1189,74 @@ async def health():
     return {"status": "ok", "service": "NexusRTL", "version": "0.1.0"}
 
 
+def _is_complex_design(user_message: str) -> bool:
+    """需求复杂度预判：含时序/状态机/握手等关键词 → 复杂（走两阶段）；否则简单（走单阶段完整版）。
+
+    简单需求（如"16位加法器"、"3-8译码器"）用完整版单阶段 prompt 提取质量高；
+    复杂需求（时钟/复位/FSM/握手/流水）用两阶段防超时。
+    """
+    timing_keywords = [
+        "时钟", "clk", "clock", "复位", "rst", "reset",
+        "状态机", "fsm", "握手", "valid", "ready",
+        "流水", "pipeline", "寄存器", "reg", "打拍",
+        "时序", "同步", "异步", "边沿", "posedge", "negedge",
+        "计数器", "count", "累加", "acc", "分频", "同步器",
+        "中断", "interrupt", "缓存", "fifo", "ram",
+        "uart", "串口", "spi", "i2c", "协议", "控制器", "controller",
+        "crc", "编码器", "解码器", "加密", "解密", "fifo",
+    ]
+    msg = user_message.lower()
+    return any(k in msg for k in timing_keywords)
+
+
+async def _nl_to_ir_single_shot(client, model_name: str, user_message: str):
+    """单阶段完整版提取：一次请求直接出完整 IR（简单需求用）。
+
+    使用完整版 NL2IR_SYSTEM prompt（含默认策略声明、语法红线）。
+    _parse_ir_json 内部已完成 normalize + sanitize + HardwareIR 构造，
+    直接返回其结果，不要重复处理（重复调用 sanitize 会在 HardwareIR 对象上崩溃）。
+    """
+    from prompts import NL2IR_PHASE1_SYSTEM, build_nl2ir_user_prompt
+
+    try:
+        resp = await _timed_completion(client, "nl2ir.extract",
+            model=model_name,
+            messages=[
+                {"role": "system", "content": NL2IR_PHASE1_SYSTEM},
+                {"role": "user", "content": build_nl2ir_user_prompt(user_message, "")},
+            ],
+            temperature=0.2,
+            max_tokens=8192,
+            response_format={"type": "json_object"},
+        )
+        raw_content = resp.choices[0].message.content or ""
+        if not raw_content.strip():
+            raise ValueError("LLM 返回了空内容，请更换模型或稍后重试")
+
+        ir = _parse_ir_json(raw_content)
+        return ir, None
+    except (APITimeoutError, APIConnectionError) as e:
+        raise ValueError(f"LLM 调用超时: {e}")
+    except ValueError:
+        raise
+    except Exception as e:
+        raise ValueError(f"单阶段提取失败: {e}")
+
+
 # ── 第一步: NL → IR ───────────────────────────────────────────
 
 @app.post("/api/nl-to-ir", response_model=NL2IRResponse)
-async def nl_to_ir(req: NL2IRRequest, _auth=DependsOnAuth):
+async def nl_to_ir(req: NL2IRRequest, request: Request, _auth=DependsOnAuth):
     """
     将自然语言硬件需求提取为结构化的 HardwareIR。
 
     BYOK 模式 — 由前端提供 LLM API 地址、Key 和模型名。
     """
     logger.info(f"NL→IR: model={req.model_name}, msg_len={len(req.message)}")
-    start_ts = time.time()
-
     try:
-        client = _make_client(req.api_url, req.api_key)
+        client = _make_async_client(req.api_url, req.api_key, api_protocol=req.api_protocol)
     except Exception as e:
-        logger.error(f"Failed to create LLM client: {e}")
+        logger.warning("Failed to create LLM client: %s", type(e).__name__)
         return NL2IRResponse(
             status="error",
             message=ChatMessage(role="assistant", content=f"无法创建 LLM 客户端: {e}"),
@@ -346,20 +1264,11 @@ async def nl_to_ir(req: NL2IRRequest, _auth=DependsOnAuth):
         )
 
     try:
-        response = client.chat.completions.create(
-            model=req.model_name,
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT_NL2IR},
-                {"role": "user", "content": _build_nl2ir_user_prompt(req.message, req.extra_instruction)},
-            ],
-            temperature=0.2,
-            max_tokens=4096,
-            response_format={"type": "json_object"},  # JSON 模式强制结构化输出
-        )
-        raw_content = response.choices[0].message.content or ""
-        logger.info(f"LLM response received in {time.time() - start_ts:.1f}s, len={len(raw_content)}")
-
-        ir = _parse_ir_json(raw_content)
+        # 统一走两阶段串行提取（Phase1 接口约束 + Phase2 FSM/数据流）。
+        # 单阶段完整版 prompt 过长，flash 等轻量模型易混淆 JSON 嵌套类型（control_data_flow 输出 []），
+        # 两阶段对小模型更稳定；高质量规则已移植进 Phase 1/Phase 2 prompt。
+        ir, _ = await _while_connected(request, _nl_to_ir_two_phase(client, req.model_name, req.message, total_timeout=NL2IR_TOTAL_TIMEOUT))
+        logger.info(f"IR parsed: interface={len(ir.interface_def)}, fsm={len(ir.timing_fsm.fsm_states)}, trig={len(ir.control_data_flow.trigger_sources)}, notes_len={len(ir.notes or '')}")
 
         # 生成友好的响应消息
         msg_text = (
@@ -380,60 +1289,351 @@ async def nl_to_ir(req: NL2IRRequest, _auth=DependsOnAuth):
             message=ChatMessage(role="assistant", content=msg_text),
         )
 
+    except UpstreamBusy as exc:
+        return JSONResponse(exc.payload())
     except ValueError as e:
-        # JSON 解析失败
-        logger.warning(f"IR parse error: {e}")
+        logger.warning("IR validation failed: %s", type(e).__name__)
         return NL2IRResponse(
             status="error",
             message=ChatMessage(
                 role="assistant",
-                content=f"LLM 返回的 JSON 格式无法解析: {e}\n请调整需求描述后重试。",
+                content=str(e),
             ),
             error_detail=str(e),
         )
+    except APIError as exc:
+        logger.warning("IR upstream error type=%s status=%s", type(exc).__name__, getattr(exc, "status_code", None))
+        return NL2IRResponse(status="error", message=ChatMessage(role="assistant", content="模型服务请求失败，请检查服务配置后重试。"), error_detail="模型服务请求失败，请检查服务配置后重试。")
+    finally:
+        await client.close()
+
+
+# ── 拆分模式: Phase 2a FSM + Phase 2b 数据流（超时降级用） ──
+
+@app.post("/api/nl-to-ir-stream")
+async def nl_to_ir_stream(req: NL2IRRequest, _auth=DependsOnAuth):
+    _make_client = _make_async_client
+
+    """SSE 流式 NL→IR，实时推送各阶段进度"""
+    async def event_stream():
+        try:
+            client = _make_client(req.api_url, req.api_key, api_protocol=req.api_protocol)
+            yield f"data: {json.dumps({'stage': 'phase1', 'text': '正在提取接口与约束...'}, ensure_ascii=False)}\n\n"
+
+            from prompts import NL2IR_PHASE1_SYSTEM
+            # Phase 1
+            resp = await _timed_completion(client, "nl2ir.extract",
+                model=req.model_name, temperature=0.2, max_tokens=8192,
+                messages=[{"role":"system","content":NL2IR_PHASE1_SYSTEM},{"role":"user","content":req.message}],
+                response_format={"type":"json_object"},
+            )
+            raw = (resp.choices[0].message.content or "").strip()
+            phase1_data = _extract_json_block(raw)
+            iface = phase1_data.get("interface_def") or []
+            yield f"data: {json.dumps({'stage': 'phase1_done', 'signals': len(iface)}, ensure_ascii=False)}\n\n"
+
+            iface_json = json.dumps(iface, ensure_ascii=False)
+            bs_raw = phase1_data.get("behavior_summary", {})
+            behavior = json.dumps(bs_raw, ensure_ascii=False, indent=2) if isinstance(bs_raw, dict) and bs_raw else str(bs_raw or req.message)
+
+            # Phase 2a: FSM
+            yield f"data: {json.dumps({'stage': 'phase2a', 'text': '正在推导状态机 (FSM)...'}, ensure_ascii=False)}\n\n"
+            from prompts import NL2IR_PHASE2A_FSM, NL2IR_PHASE2B_DATAPATH
+            fsm_sys = NL2IR_PHASE2A_FSM.replace("__BEHAVIOR_SUMMARY__", behavior).replace("__INTERFACE_JSON__", iface_json)
+            resp2a = await _timed_completion(client, "nl2ir.stream.phase2a",
+                model=req.model_name, temperature=0.2, max_tokens=4000,
+                messages=[{"role":"system","content":fsm_sys},{"role":"user","content":req.message}],
+                response_format={"type":"json_object"},
+            )
+            fsm_data = _extract_json_block(resp2a.choices[0].message.content or "{}")
+            yield f"data: {json.dumps({'stage': 'phase2a_done', 'states': len(fsm_data.get('fsm_states',[])), 'trans': len(fsm_data.get('fsm_transitions',[]))}, ensure_ascii=False)}\n\n"
+
+            # Phase 2b: 数据流
+            yield f"data: {json.dumps({'stage': 'phase2b', 'text': '正在推导数据流...'}, ensure_ascii=False)}\n\n"
+            fsm_json = json.dumps(fsm_data, ensure_ascii=False)
+            dp_sys = NL2IR_PHASE2B_DATAPATH.replace("__BEHAVIOR_SUMMARY__", behavior).replace("__INTERFACE_JSON__", iface_json).replace("__FSM_JSON__", fsm_json)
+            resp2b = await _timed_completion(client, "nl2ir.stream.phase2b",
+                model=req.model_name, temperature=0.2, max_tokens=8000,
+                messages=[{"role":"system","content":dp_sys},{"role":"user","content":req.message}],
+                response_format={"type":"json_object"},
+            )
+            dp_data = _extract_json_block(resp2b.choices[0].message.content or "{}")
+
+            merged = {**phase1_data,
+                "interface_def": iface,
+                "constraints": phase1_data.get("constraints", {}),
+                "timing_fsm": {**(phase1_data.get('timing_fsm') or {}), **fsm_data},
+                "control_data_flow": dp_data if isinstance(dp_data, dict) else {},
+            }
+            _normalize_ir_fields(merged)
+            _sanitize_ir_data(merged)
+            ir = HardwareIR(**merged)
+            yield f"data: {json.dumps({'stage': 'done', 'ir': ir.model_dump(mode='json')}, ensure_ascii=False)}\n\n"
+
+        except Exception as e:
+            yield f"data: {json.dumps({**e.payload(), 'text': str(e)} if isinstance(e, UpstreamBusy) else {'stage': 'error', 'text': '模型服务请求失败，请稍后重试。'}, ensure_ascii=False)}\n\n"
+
+        finally:
+            await client.close()
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream")
+
+
+class NL2IRSplitRequest(PydanticBaseModel):
+    api_url: str
+    api_key: str
+    api_protocol: Literal["chat_completions", "messages", "responses"] = "chat_completions"
+    model_name: str = "deepseek-chat"
+    message: str
+    interface_def: list = PydanticField(default_factory=list)
+    constraints: dict = PydanticField(default_factory=dict)
+    module_name: str = 'unnamed_module'
+    notes: str = ''
+    timing_fsm: dict = PydanticField(default_factory=dict)
+
+
+@app.post("/api/nl-to-ir-split")
+async def nl_to_ir_split(req: NL2IRSplitRequest, _auth=DependsOnAuth):
+    """Phase 2 拆分模式：先单独生成 FSM，再单独生成数据流（每个输出信号逐个）"""
+
+    from prompts import NL2IR_SPLIT_FSM_SYSTEM, NL2IR_SPLIT_DATAPATH_SYSTEM
+    try:
+        client = _make_async_client(req.api_url, req.api_key, api_protocol=req.api_protocol)
+        # 拆分模式的每个小步骤（FSM/单信号数据流）flash 也要 40~60 秒，给足 90 秒
+        fast_client = client.with_options(timeout=90.0, max_retries=0)
+        iface_json = json.dumps(req.interface_def, ensure_ascii=False, indent=1)
+
+        # ── Phase 2a: 纯 FSM ──
+        fsm_data = {}
+        resp = await _timed_completion(fast_client, "nl2ir.split.fsm",
+            model=req.model_name, temperature=0.2, max_tokens=6000,
+            messages=[
+                {"role": "system", "content": NL2IR_SPLIT_FSM_SYSTEM.replace("__INTERFACE_JSON__", iface_json)},
+                {"role": "user", "content": f"基于接口定义推导状态机：\n\n原始需求：{req.message}"},
+            ],
+            response_format={"type": "json_object"},
+        )
+        raw = (resp.choices[0].message.content or "").strip()
+        try:
+            fsm_data = _extract_json_block(raw)
+            # 规范化状态格式
+            if "fsm_states" in fsm_data:
+                states = fsm_data["fsm_states"]
+                if states and isinstance(states[0], str):
+                    fsm_data["fsm_states"] = [{"name": s, "description": ""} for s in states]
+        except Exception as e:
+            logger.warning(f"Split FSM parse failed: {e}")
+            fsm_data = {}
+
+        # ── Phase 2b: 一次调用推导内部寄存器 + 所有输出信号驱动 ──
+        # （不按端口逐个：flash 逐个调用每次 40~60s 且看不到全局；
+        #   且内部寄存器如 acc/cnt 不在 interface_def 中，只遍历端口永远不会推导到它们）
+        fsm_json = json.dumps(fsm_data, ensure_ascii=False) if fsm_data else "{}"
+        outputs = [s.get("name", "") for s in req.interface_def if s.get("direction") == "output"]
+        datapath_prompt = (
+            f"接口定义: {iface_json}\n"
+            f"状态机: {fsm_json}\n"
+            f"需求: {req.message}\n\n"
+            f"请推导：\n"
+            f"1. 内部寄存器（如 acc 32-bit 有符号累加器、cnt 8-bit 包计数器等）的更新算式 → data_path_logic\n"
+            f"2. 所有输出信号（{', '.join(outputs) if outputs else '全部输出'}）的驱动表达式 → trigger_sources\n"
+            f"signal_name 必须严格等于端口名或内部寄存器名，严禁虚构。"
+        )
+        trigger_sources = []
+        data_path_logic = []
+        try:
+            resp2 = await _timed_completion(fast_client, "nl2ir.split.datapath",
+                model=req.model_name, temperature=0.2, max_tokens=8000,
+                messages=[
+                    {"role": "system", "content": NL2IR_SPLIT_DATAPATH_SYSTEM.replace("__INTERFACE_JSON__", iface_json)},
+                    {"role": "user", "content": datapath_prompt},
+                ],
+                response_format={"type": "json_object"},
+            )
+            raw2 = (resp2.choices[0].message.content or "").strip()
+            d = _extract_json_block(raw2)
+            if d.get("trigger_sources"):
+                trigger_sources.extend(d["trigger_sources"])
+            if d.get("data_path_logic"):
+                data_path_logic.extend(d["data_path_logic"])
+            logger.info(f"Split datapath 综合推导: triggers={len(trigger_sources)}, datapath={len(data_path_logic)}")
+        except (UpstreamBusy, APIError):
+            raise
+        except Exception as e:
+            logger.warning("Split datapath parse failed: %s", type(e).__name__)
+
+        # ── 合并为完整 IR ──
+        merged = {
+            "module_name": req.module_name,
+            "notes": req.notes,
+            "interface_def": req.interface_def,
+            "constraints": req.constraints,
+            "timing_fsm": {**req.timing_fsm, **fsm_data},
+            "control_data_flow": {"trigger_sources": trigger_sources, "data_path_logic": data_path_logic},
+        }
+        _normalize_ir_fields(merged)
+        _sanitize_ir_data(merged)
+        ir = HardwareIR(**merged)
+        logger.info(f"Split IR parsed: interface={len(ir.interface_def)}, fsm={len(ir.timing_fsm.fsm_states)}, trig={len(ir.control_data_flow.trigger_sources)}")
+        return NL2IRResponse(
+            status="success",
+            ir=ir,
+            message=ChatMessage(
+                role="assistant",
+                content=(
+                    f"✅ 拆分模式完成：接口 {len(ir.interface_def)} 个，"
+                    f"FSM 状态 {len(ir.timing_fsm.fsm_states)} 个，"
+                    f"触发源 {len(ir.control_data_flow.trigger_sources)} 个。\n"
+                    f"请检查 IR 是否正确。"
+                ),
+            ),
+        )
+    except UpstreamBusy as exc:
+        return JSONResponse(exc.payload())
     except (APIError, APIConnectionError, APITimeoutError, AuthenticationError) as e:
-        logger.error(f"LLM API error: {e}")
+        logger.warning("Split upstream error: %s", type(e).__name__)
         return NL2IRResponse(
             status="error",
-            message=ChatMessage(role="assistant", content=f"LLM API 调用失败: {e}"),
+            message=ChatMessage(role="assistant", content=f"拆分模式 LLM 调用失败: {e}"),
+            error_detail="拆分模式失败。若为超时：当前模型（flash 等轻量模型）对复杂需求推导过慢，建议切换到更强模型（如 deepseek-v4-pro）后再试。",
+        )
+
+
+    finally:
+        await client.close()
+
+
+# ── 方式 B 继续生成: 保留端口 + 新模型，只跑 Phase 2 ──
+
+class NL2IRPhase2Request(PydanticBaseModel):
+    api_url: str
+    api_key: str
+    api_protocol: Literal["chat_completions", "messages", "responses"] = "chat_completions"
+    model_name: str = "deepseek-chat"
+    message: str
+    interface_def: list = PydanticField(default_factory=list)
+    constraints: dict = PydanticField(default_factory=dict)
+    module_name: str = 'unnamed_module'
+    notes: str = ''
+    timing_fsm: dict = PydanticField(default_factory=dict)
+
+
+@app.post("/api/nl-to-ir-phase2")
+async def nl_to_ir_phase2(req: NL2IRPhase2Request, _auth=DependsOnAuth):
+    """方式 B：保留 Phase 1 端口，用（更换后的）新模型只跑 Phase 2（FSM + 数据流）"""
+
+    from prompts import NL2IR_PHASE2_SYSTEM, NL2IR_PHASE2_SYSTEM_LITE
+    try:
+        client = _make_async_client(req.api_url, req.api_key, api_protocol=req.api_protocol)
+        iface_json = json.dumps(req.interface_def, ensure_ascii=False, indent=1)
+        is_lite = 'flash' in req.model_name.lower()
+        phase2_sys = (NL2IR_PHASE2_SYSTEM_LITE if is_lite else NL2IR_PHASE2_SYSTEM).replace("__BEHAVIOR_SUMMARY__", req.message).replace("__CONSTRAINTS_JSON__", json.dumps(req.constraints, ensure_ascii=False, indent=1)).replace("__INTERFACE_JSON__", iface_json)
+        messages = [
+            {"role": "system", "content": phase2_sys},
+            {"role": "user", "content": f"请基于上述接口定义，推导时序与数据流逻辑：\n\n原始需求：{req.message}"},
+        ]
+        resp = await _timed_completion(client, "nl2ir.extract",
+            model=req.model_name, messages=messages, temperature=0.2, max_tokens=12000,
+            response_format={"type": "json_object"},
+        )
+        raw = (resp.choices[0].message.content or "").strip()
+        phase2_data = _extract_json_block(raw)
+
+        # 规范化：空数组转对象
+        tfsm = phase2_data.get("timing_fsm") or {}
+        cdf = phase2_data.get("control_data_flow") or {}
+        if isinstance(tfsm, list):
+            tfsm = {"fsm_states": [], "fsm_transitions": [], "pipeline_stages": 0}
+        if isinstance(cdf, list):
+            cdf = {"trigger_sources": [], "data_path_logic": []}
+        if not isinstance(tfsm, dict): tfsm = {}
+        if not isinstance(cdf, dict): cdf = {}
+
+        merged = {
+            "module_name": req.module_name,
+            "notes": req.notes,
+            "interface_def": req.interface_def,
+            "constraints": req.constraints,
+            "timing_fsm": {**req.timing_fsm, **tfsm},
+            "control_data_flow": cdf,
+        }
+        _normalize_ir_fields(merged)
+        _sanitize_ir_data(merged)
+        ir = HardwareIR(**merged)
+        logger.info(f"Phase2-continue IR parsed: interface={len(ir.interface_def)}, fsm={len(ir.timing_fsm.fsm_states)}, trig={len(ir.control_data_flow.trigger_sources)}")
+        return NL2IRResponse(
+            status="success",
+            ir=ir,
+            message=ChatMessage(
+                role="assistant",
+                content=(
+                    f"✅ 基于保留的 {len(ir.interface_def)} 个接口信号，"
+                    f"已用新模型完成时序/数据流推导：FSM 状态 {len(ir.timing_fsm.fsm_states)} 个，"
+                    f"触发源 {len(ir.control_data_flow.trigger_sources)} 个。\n"
+                    f"请检查 IR 是否正确。"
+                ),
+            ),
+        )
+    except UpstreamBusy as exc:
+        return JSONResponse(exc.payload())
+    except (APIError, APIConnectionError, APITimeoutError, AuthenticationError) as e:
+        logger.warning("Continue upstream error: %s", type(e).__name__)
+        return NL2IRResponse(
+            status="error",
+            message=ChatMessage(role="assistant", content=f"继续生成失败: {e}"),
             error_detail=str(e),
         )
 
 
 # ── 意图检查 ──────────────────────────────────────────────
 
+    finally:
+        await client.close()
+
+
+def _is_explicit_hardware(message: str) -> bool:
+    text = message.lower()
+    explicit_hdl = re.search(r"(?:编写|生成|实现|设计|write|generate|implement|design)[\s\S]{0,80}\b(?:verilog|systemverilog|rtl)\b", text)
+    module_ports = re.search(r"(?:\bmodule\s+\w+|模块\s*[：:]?\s*\w+)", text) and re.search(r"\b(?:input|output|inout)\b|输入(?:端口|信号)|输出(?:端口|信号)|端口[：:]", text)
+    component_request = re.search(r"(?:设计|实现|编写|生成|搭建)[\s\S]{0,40}(?:计数器|寄存器|状态机|脉冲检测器|脉冲检测模块|加法器|乘法器|移位器|时钟分频器|同步器|硬件模块)", text)
+    return bool(explicit_hdl or module_ports or component_request)
+
+
 @app.post("/api/check-intent")
-async def check_intent(req: NL2IRRequest, _auth=DependsOnAuth):
-    """快速判断用户输入是否为硬件设计需求"""
+async def check_intent(req: NL2IRRequest, request: Request, _auth=DependsOnAuth):
+    from prompts import INTENT_CHECK_SYSTEM
+    if _is_explicit_hardware(req.message):
+        logger.info("Intent source=local outcome=hardware")
+        return {"is_hardware": True, "source": "local"}
+    client = _make_async_client(req.api_url, req.api_key, timeout=9.0, api_protocol=req.api_protocol)
     try:
-        client = _make_client(req.api_url, req.api_key)
-        response = client.chat.completions.create(
+        response = await asyncio.wait_for(_while_connected(request, _timed_completion(client, "intent.check",
             model=req.model_name,
             messages=[
-                {"role": "system", "content": """任务：分析用户的输入是否属于或暗示了"数字逻辑/硬件电路设计需求"。
-
-【逻辑判定准则（请按此逻辑进行推理）】
-1. 关键词映射识别：如果输入中包含计数器、分频器、译码器、加法器、选择器、状态机、时钟(clk)、复位(rst)、使能(en)、位宽等任何数字逻辑术语，必须归类为硬件需求。
-2. 边界宽容原则：硬件需求往往是不完整的。诸如"设计一个带使能信号的8位计数器"或"写个3-8译码器"，即使缺少时钟和复位描述，也属于典型的初学者硬件需求，切勿将其误判为纯软件或闲聊。
-3. 负向排除条件：仅当输入是纯粹的日常问候("你好")、无意义字符，或者纯纯的软件前端开发("写个Python网页")时，才判定为非硬件需求。
-
-【输出格式红线】
-请先进行分析与推理，但在你回复的绝对最后一行，必须独占一行且仅输出以下两种确切格式之一（不要带任何其他标点符号）：
-<result>yes</result>
-或
-<result>no</result>"""},
+                {"role": "system", "content": INTENT_CHECK_SYSTEM},
                 {"role": "user", "content": req.message}
             ],
             max_tokens=200, temperature=0,
-        )
+        )), timeout=10.0)
         answer = (response.choices[0].message.content or "").strip()
-        # 解析 <result>yes</result> 或 <result>no</result>
+        # 用正则从全文本提取 <result>yes|no</result>，不依赖"最后一行"（容错更强）
         import re
         match = re.search(r'<result>\s*(yes|no)\s*</result>', answer, re.IGNORECASE)
         is_hw = match.group(1).lower() == 'yes' if match else True  # 解析失败默认放行
-        return {"is_hardware": is_hw}
-    except Exception as e:
-        return {"is_hardware": True, "error": str(e)}  # 失败默认放行
+        logger.info("Intent source=llm outcome=%s", is_hw)
+        return {"is_hardware": is_hw, "source": "llm"}
+    except (asyncio.TimeoutError, APITimeoutError):
+        return {"is_hardware": True, "source": "fallback", "code": "intent_timeout"}
+    except UpstreamBusy:
+        return {"is_hardware": True, "source": "fallback", "code": "upstream_busy"}
+    except APIError as exc:
+        auth_error = getattr(exc, "status_code", None) in (401, 403)
+        return {"is_hardware": not auth_error, "source": "fallback", "api_error": auth_error,
+                "code": "authentication_error" if auth_error else "intent_unavailable"}
+    except Exception:
+        return {"is_hardware": True, "source": "fallback", "code": "intent_unavailable"}
+    finally:
+        await client.close()
 
 
 # ── 第二步: 静态检查 ──────────────────────────────────────────
@@ -498,7 +1698,7 @@ async def auto_fix(req: AutoFixRequest, _auth=DependsOnAuth):
     logger.info(f"AutoFix: module={req.ir.module_name}, defects={len(req.defects)}")
 
     try:
-        client = _make_client(req.api_url, req.api_key)
+        client = _make_client(req.api_url, req.api_key, api_protocol=req.api_protocol)
     except Exception as e:
         return AutoFixResponse(
             status="error",
@@ -516,7 +1716,7 @@ async def auto_fix(req: AutoFixRequest, _auth=DependsOnAuth):
         response = client.chat.completions.create(
             model=req.model_name,
             messages=[
-                {"role": "system", "content": SYSTEM_PROMPT_AUTO_FIX},
+                {"role": "system", "content": AUTO_FIX_SYSTEM},
                 {"role": "user", "content": (
                     f"## 当前 HardwareIR\n```json\n{req.ir.model_dump_json(indent=2, exclude_none=True)}\n```\n\n"
                     f"## 缺陷报告\n{defect_text}\n\n"
@@ -557,7 +1757,7 @@ async def analyze_fix(req: AnalyzeFixRequest, _auth=DependsOnAuth):
     logger.info(f"AnalyzeFix: defect={req.defect.title}")
 
     try:
-        client = _make_client(req.api_url, req.api_key)
+        client = _make_client(req.api_url, req.api_key, api_protocol=req.api_protocol)
     except Exception as e:
         return AnalyzeFixResponse(status="error", message=ChatMessage(role="assistant", content=str(e)), error_detail=str(e))
 
@@ -565,7 +1765,7 @@ async def analyze_fix(req: AnalyzeFixRequest, _auth=DependsOnAuth):
         response = client.chat.completions.create(
             model=req.model_name,
             messages=[
-                {"role": "system", "content": SYSTEM_PROMPT_ANALYZE_FIX},
+                {"role": "system", "content": ANALYZE_FIX_SYSTEM},
                 {"role": "user", "content": (
                     f"## 当前 IR\n```json\n{req.ir.model_dump_json(indent=2, exclude_none=True)}\n```\n\n"
                     f"## 缺陷\n{req.defect.title}: {req.defect.description}\n\n"
@@ -598,13 +1798,93 @@ async def analyze_fix(req: AnalyzeFixRequest, _auth=DependsOnAuth):
         return AnalyzeFixResponse(status="error", message=ChatMessage(role="assistant", content=str(e)), error_detail=str(e))
 
 
-# ── AI Chat 助手 (SSE 流式) ─────────────────────────────────
+class LLMConnectionRequest(PydanticBaseModel):
+    api_url: str
+    api_key: str
+    model_name: str = "deepseek-chat"
+    api_protocol: Literal["chat_completions", "messages", "responses"] = "chat_completions"
 
-from pydantic import BaseModel as PydanticBaseModel
+
+LLM_PROBE_TIMEOUT = 30.0
+LLM_PROBE_MAX_TOKENS = 256
+
+
+def _connection_failure(code, message, upstream_status=None):
+    payload = {"success": False, "code": code, "error": message}
+    if upstream_status is not None:
+        payload["upstream_status"] = upstream_status
+    return JSONResponse(status_code=502, content=payload)
+
+
+def _connection_error(exc):
+    if isinstance(exc, (APITimeoutError, asyncio.TimeoutError)):
+        return _connection_failure("timeout", "模型服务请求超时，请稍后重试或检查网络。")
+    if isinstance(exc, APIConnectionError):
+        return _connection_failure("network_error", "无法连接模型服务，请检查地址、网络或代理。")
+    if isinstance(exc, APIStatusError):
+        errors = {
+            400: ("invalid_parameters", "模型服务拒绝请求参数，请检查协议、模型及 token 预算是否兼容。"),
+            401: ("authentication_failed", "模型服务认证失败（401），请检查 API Key。"),
+            403: ("permission_denied", "模型服务拒绝访问（403），请检查密钥权限或访问限制。"),
+            404: ("model_or_path_not_found", "模型或接口路径不存在（404），请检查模型名称、地址和协议。"),
+            429: ("rate_limit_or_quota", "模型服务配额不足或请求过于频繁（429），请检查额度或稍后重试。"),
+        }
+        code, message = errors.get(exc.status_code, ("upstream_error", "模型服务返回错误，请稍后重试或检查服务状态。"))
+        return _connection_failure(code, message, exc.status_code)
+    if isinstance(exc, APIError) and isinstance(exc.body, dict):
+        details = exc.body.get("incomplete_details") or {}
+        if exc.body.get("stop_reason") == "max_tokens" or (isinstance(details, dict) and details.get("reason") == "max_output_tokens"):
+            return _connection_failure("token_budget_exhausted", "模型响应耗尽 token 预算，请检查推理模式与模型设置。")
+    if isinstance(exc, (ValueError, TypeError)):
+        return _connection_failure("invalid_configuration", "无法创建模型请求，请检查地址、密钥和协议配置。")
+    return _connection_failure("invalid_response", "模型服务未返回有效响应，请检查协议兼容性或稍后重试。")
+
+
+@app.post("/api/test-connection")
+async def test_connection(req: LLMConnectionRequest, _auth=DependsOnAuth):
+    client = None
+    try:
+        client = _make_async_client(req.api_url, req.api_key, timeout=LLM_PROBE_TIMEOUT, api_protocol=req.api_protocol)
+        response = await asyncio.wait_for(client.chat.completions.create(
+            model=req.model_name, messages=[{"role": "user", "content": "Reply OK."}],
+            max_tokens=LLM_PROBE_MAX_TOKENS,
+        ), timeout=LLM_PROBE_TIMEOUT)
+        if not response.choices:
+            return _connection_failure("empty_response", "模型服务返回空响应，请检查模型与协议兼容性。")
+        message = response.choices[0].message
+        # A reasoning-only reply still proves authentication, routing and inference work.
+        if not (message.content or "").strip() and not (getattr(message, "reasoning_content", None) or "").strip():
+            return _connection_failure("empty_response", "模型服务返回空内容，可能已耗尽推理 token 预算，请检查模型设置。")
+        return {"success": True}
+    except Exception as exc:
+        return _connection_error(exc)
+    finally:
+        if client is not None:
+            with contextlib.suppress(Exception):
+                await client.close()
+
+
+@app.post("/api/models")
+async def list_models(req: LLMConnectionRequest, _auth=DependsOnAuth):
+    client = None
+    try:
+        client = _make_async_client(req.api_url, req.api_key, timeout=LLM_PROBE_TIMEOUT, api_protocol=req.api_protocol)
+        page = await asyncio.wait_for(client.models.list(), timeout=LLM_PROBE_TIMEOUT)
+        return {"data": [model.model_dump(exclude_none=True) for model in page.data]}
+    except Exception as exc:
+        return _connection_error(exc)
+    finally:
+        if client is not None:
+            with contextlib.suppress(Exception):
+                await client.close()
+
+
+# ── AI Chat 助手 (SSE 流式) ─────────────────────────────────
 
 class ChatRequest(PydanticBaseModel):
     api_url: str
     api_key: str
+    api_protocol: Literal["chat_completions", "messages", "responses"] = "chat_completions"
     model_name: str = "deepseek-chat"
     messages: list[dict]
 
@@ -612,7 +1892,7 @@ class ChatRequest(PydanticBaseModel):
 async def chat_endpoint(req: ChatRequest, _auth=DependsOnAuth):
     """通用 AI 对话，支持 SSE 流式输出"""
     try:
-        client = _make_client(req.api_url, req.api_key)
+        client = _make_client(req.api_url, req.api_key, api_protocol=req.api_protocol)
     except Exception as e:
         return JSONResponse(status_code=500, content={"error": str(e)})
 
@@ -642,6 +1922,7 @@ async def chat_endpoint(req: ChatRequest, _auth=DependsOnAuth):
 class GenTBRequest(PydanticBaseModel):
     api_url: str
     api_key: str
+    api_protocol: Literal["chat_completions", "messages", "responses"] = "chat_completions"
     model_name: str = "deepseek-chat"
     ir: HardwareIR
     rtl_code: str
@@ -650,22 +1931,13 @@ class GenTBRequest(PydanticBaseModel):
 @app.post("/api/generate-tb")
 async def generate_tb(req: GenTBRequest, _auth=DependsOnAuth):
     """AI 根据 IR + RTL 自动生成 Testbench"""
+    from prompts import GENERATE_TB_SYSTEM
     try:
-        client = _make_client(req.api_url, req.api_key)
+        client = _make_client(req.api_url, req.api_key, api_protocol=req.api_protocol)
         response = client.chat.completions.create(
             model=req.model_name,
             messages=[
-                {"role": "system", "content": """你是一位资深的数字电路验证工程师。根据用户提供的 HardwareIR 和 RTL 代码，生成一个完整的、可综合的 Verilog Testbench 文件。
-
-## 要求
-1. 包含 `$dumpfile("dump.vcd")` 和 `$dumpvars(0, tb_top)` 生成波形文件
-2. 生成 `timescale 1ns/1ps
-3. 包含时钟生成（默认 10ns 周期 = 100MHz）
-4. 包含复位序列（先复位，延迟后释放）
-5. 根据 IR 中的接口信号生成对应的测试激励
-6. 使用 $monitor 打印关键信号
-7. 使用 $finish 结束仿真
-9. 只输出纯 Verilog 代码，不要 markdown 标记。"""},
+                {"role": "system", "content": GENERATE_TB_SYSTEM},
                 {"role": "user", "content": f"## HardwareIR\n```json\n{req.ir.model_dump_json(indent=2, exclude_none=True)}\n```\n\n## RTL Code\n```verilog\n{req.rtl_code}\n```\n\n请生成 Testbench："},
             ],
             temperature=0.1, max_tokens=4096,
@@ -688,13 +1960,13 @@ async def sim_check(_auth=DependsOnAuth):
     # Questa/ModelSim
     qsim = shutil.which("vsim") or shutil.which("questa") or shutil.which("modelsim")
     qlog = shutil.which("vlog")
-    simulators["questa"] = {"available": qsim is not None and qlog is not None, "compile": qlog, "run": qsim}
+    simulators["questa"] = {"available": qsim is not None and qlog is not None and shutil.which("vlib") is not None, "compile": qlog, "run": qsim}
     # Verilator
     vl = shutil.which("verilator")
-    simulators["verilator"] = {"available": vl is not None, "compile": vl, "run": None}
+    simulators["verilator"] = {"available": False, "installed": vl is not None, "compile": vl, "run": None}
     # VCS
     vcs = shutil.which("vcs")
-    simulators["vcs"] = {"available": vcs is not None, "compile": vcs, "run": shutil.which("simv")}
+    simulators["vcs"] = {"available": False, "installed": vcs is not None, "compile": vcs, "run": shutil.which("simv")}
 
     available = [k for k, v in simulators.items() if v["available"]]
     return {"simulators": simulators, "available": available, "any_available": len(available) > 0}
@@ -702,80 +1974,21 @@ async def sim_check(_auth=DependsOnAuth):
 
 @app.post("/api/run-simulation")
 async def run_simulation(req: GenTBRequest, _auth=DependsOnAuth):
-    """运行仿真 (自动选择可用仿真器)"""
-    import subprocess, tempfile, shutil
-
-    # 检测可用仿真器
-    sim = "iverilog"
-    if shutil.which("iverilog") and shutil.which("vvp"):
-        sim = "iverilog"
-    elif shutil.which("vlog") and (shutil.which("vsim") or shutil.which("questa")):
-        sim = "questa"
-    elif shutil.which("verilator"):
-        sim = "verilator"
-    else:
-        return {"status": "error", "error_detail": "未检测到任何仿真器。请安装以下任一工具：\n- Icarus Verilog: https://bleyer.org/icarus/\n- Questa/ModelSim\n- Verilator: https://www.veripool.org/verilator/"}
-
-    try:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            rtl_path = os.path.join(tmpdir, "dut.v")
-            tb_path = os.path.join(tmpdir, "tb.v")
-            with open(rtl_path, "w") as f: f.write(req.rtl_code)
-            with open(tb_path, "w") as f: f.write(req.tb_code)
-
-            if sim == "iverilog":
-                vvp_out = os.path.join(tmpdir, "sim.vvp")
-                cr = subprocess.run(["iverilog", "-g2012", "-o", vvp_out, rtl_path, tb_path], capture_output=True, text=True, timeout=30)
-                if cr.returncode != 0:
-                    return {"status": "error", "error_detail": f"Icarus 编译失败:\n{cr.stderr[:500]}"}
-                sr = subprocess.run(["vvp", vvp_out], capture_output=True, text=True, timeout=30)
-                return {"status": "success", "sim_output": sr.stdout[:2000], "simulator": "Icarus Verilog", "compile_warnings": cr.stderr[:300] if cr.stderr else ""}
-
-            elif sim == "questa":
-                vlog = shutil.which("vlog")
-                vsim = shutil.which("vsim") or shutil.which("questa")
-                # 创建工作库
-                subprocess.run(["vlib", "work"], capture_output=True, text=True, timeout=10, cwd=tmpdir)
-                cr = subprocess.run([vlog, "-sv", "+acc", "-work", "work", rtl_path, tb_path], capture_output=True, text=True, timeout=30, cwd=tmpdir)
-                if cr.returncode != 0:
-                    cr = subprocess.run([vlog, "+acc", rtl_path, tb_path], capture_output=True, text=True, timeout=30, cwd=tmpdir)
-                if cr.returncode != 0:
-                    return {"status": "error", "error_detail": f"Questa 编译失败:\n{cr.stderr[:800] or cr.stdout[:800]}"}
-                tb_match = re.search(r'module\s+(\w+)', req.tb_code)
-                tb_top = tb_match.group(1) if tb_match else "tb"
-                sr = subprocess.run([vsim, "-c", "-do", "run -all; quit", "-work", "work", tb_top], capture_output=True, text=True, timeout=30, cwd=tmpdir)
-                # 读取 VCD 波形文件
-                vcd_content = ""
-                vcd_path = os.path.join(tmpdir, "dump.vcd")
-                if os.path.exists(vcd_path):
-                    with open(vcd_path, "r") as f:
-                        vcd_content = f.read()[:5000]
-                # 提取信号变化摘要
-                lines = sr.stdout.split('\n')
-                summary = [l for l in lines if 'time=' in l or 'PASS' in l or 'FAIL' in l]
-                summary_text = '\n'.join(summary[:20]) if summary else sr.stdout[:1500]
-                # 生成波形图
-                waveform_b64 = ""
-                if vcd_content:
-                    try:
-                        waveform_b64 = _generate_waveform_image(vcd_content)
-                    except: pass
-                return {"status": "success", "sim_output": summary_text, "waveform": waveform_b64, "simulator": "Questa/ModelSim", "compile_warnings": cr.stderr[:300] if cr.stderr else ""}
-
-            elif sim == "verilator":
-                return {"status": "error", "error_detail": "Verilator 暂支持中。请使用 Icarus Verilog 或 Questa。"}
-
-    except subprocess.TimeoutExpired:
-        return {"status": "error", "error_detail": "仿真超时"}
-    except Exception as e:
-        return {"status": "error", "error_detail": str(e)}
-
+    """执行仿真，并将运行状态与 TB 自检结果分开返回。"""
+    import asyncio
+    from simulation import run_simulation_process
+    result = await asyncio.to_thread(run_simulation_process, req.rtl_code, req.tb_code)
+    vcd_content = result.pop('vcd_content', '')
+    if vcd_content:
+        try:
+            result['waveform'] = _generate_waveform_image(vcd_content)
+        except Exception as exc:
+            logger.warning('Waveform rendering failed: %s', exc)
+            result['waveform_notice'] = '仿真日志已保留，波形预览生成失败。'
+    return result
 
 # ── VCD 波形渲染 ───────────────────────────────────────────
 
-import matplotlib
-matplotlib.use('Agg')
-import matplotlib.pyplot as plt
 import io, base64, re
 
 def _parse_vcd_signals(vcd_text: str):
@@ -837,6 +2050,9 @@ def _parse_vcd_signals(vcd_text: str):
 
 def _generate_waveform_image(vcd_text: str) -> str:
     """从 VCD 文本生成暗色波形图，返回 Base64 字符串"""
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
     data = _parse_vcd_signals(vcd_text)
     if not data:
         return ""
@@ -919,6 +2135,16 @@ async def generate_rtl(req: GenerateRTLRequest, _auth=DependsOnAuth):
     """
     logger.info(f"GenerateRTL: module={req.ir.module_name}, stream={req.stream}")
 
+    # Every public generation entry must validate the submitted IR before any LLM call.
+    ctx = StaticChecker(req.ir).run()
+    if has_fatal(ctx):
+        return JSONResponse(status_code=422, content={
+            'status': 'error', 'stage': 'static-check',
+            'error_detail': '当前 IR 存在致命缺陷，请修复并重新检查后生成。',
+            'defects': [d.model_dump() for d in ctx.defects],
+            'fatals': [d.model_dump() for d in ctx.fatals],
+        })
+
     if req.stream:
         return StreamingResponse(
             _generate_rtl_stream(req),
@@ -932,9 +2158,10 @@ async def generate_rtl(req: GenerateRTLRequest, _auth=DependsOnAuth):
     else:
         # 非流式
         try:
-            client = _make_client(req.api_url, req.api_key)
+            client = _make_client(req.api_url, req.api_key, api_protocol=req.api_protocol)
         except Exception as e:
             return GenerateRTLResponse(
+                rtl_language=req.rtl_language,
                 status="error",
                 message=ChatMessage(role="assistant", content=f"无法创建 LLM 客户端: {e}"),
                 error_detail=str(e),
@@ -944,8 +2171,8 @@ async def generate_rtl(req: GenerateRTLRequest, _auth=DependsOnAuth):
             response = client.chat.completions.create(
                 model=req.model_name,
                 messages=[
-                    {"role": "system", "content": SYSTEM_PROMPT_GENERATE_RTL},
-                    {"role": "user", "content": _build_rtl_user_prompt(req.ir, req.extra_instruction)},
+                    {"role": "system", "content": build_rtl_system_prompt(req.rtl_language)},
+                    {"role": "user", "content": _build_rtl_user_prompt(req.ir, req.extra_instruction, req.rtl_language)},
                 ],
                 temperature=0.1,
                 max_tokens=8192,
@@ -954,6 +2181,7 @@ async def generate_rtl(req: GenerateRTLRequest, _auth=DependsOnAuth):
             rtl_code = _extract_verilog(raw)
 
             return GenerateRTLResponse(
+                rtl_language=req.rtl_language,
                 status="success",
                 rtl_code=rtl_code,
                 module_name=req.ir.module_name,
@@ -966,16 +2194,51 @@ async def generate_rtl(req: GenerateRTLRequest, _auth=DependsOnAuth):
         except (APIError, APIConnectionError, APITimeoutError, AuthenticationError) as e:
             logger.error(f"LLM API error: {e}")
             return GenerateRTLResponse(
+                rtl_language=req.rtl_language,
                 status="error",
                 message=ChatMessage(role="assistant", content=f"RTL 生成失败: {e}"),
                 error_detail=str(e),
             )
 
 
+@app.post("/api/generate-direct-rtl")
+async def generate_direct_rtl(req: NL2IRRequest, _auth=DependsOnAuth):
+    """从自然语言直接生成 RTL，不创建 IR，也不执行 IR 静态检查。"""
+    logger.info("GenerateDirectRTL: request received")
+    try:
+        client = _make_client(req.api_url, req.api_key, api_protocol=req.api_protocol)
+        response = client.chat.completions.create(
+            model=req.model_name,
+            messages=[
+                {"role": "system", "content": build_rtl_system_prompt(req.rtl_language, direct=True)},
+                {"role": "user", "content": build_direct_rtl_user_prompt(req.message, req.extra_instruction, req.rtl_language)},
+            ],
+            temperature=0.1,
+            max_tokens=8192,
+        )
+        rtl_code = _extract_verilog(response.choices[0].message.content or "")
+        if not rtl_code:
+            raise ValueError("模型没有返回 RTL 代码")
+        return GenerateRTLResponse(
+            rtl_language=req.rtl_language,
+            status="success",
+            rtl_code=rtl_code,
+            message=ChatMessage(role="assistant", content=f"直接 RTL 已生成，共 {len(rtl_code)} 字符。"),
+        )
+    except (APIError, APIConnectionError, APITimeoutError, AuthenticationError, ValueError) as e:
+        logger.error(f"Direct RTL error: {e}")
+        return GenerateRTLResponse(
+            rtl_language=req.rtl_language,
+            status="error",
+            message=ChatMessage(role="assistant", content=f"直接 RTL 生成失败: {e}"),
+            error_detail=str(e),
+        )
+
+
 async def _generate_rtl_stream(req: GenerateRTLRequest) -> AsyncGenerator[str, None]:
     """SSE 流式生成 RTL 代码"""
     try:
-        client = _make_client(req.api_url, req.api_key)
+        client = _make_client(req.api_url, req.api_key, api_protocol=req.api_protocol)
     except Exception as e:
         yield f"data: {json.dumps({'error': str(e)})}\n\n"
         yield f"data: {json.dumps({'done': True})}\n\n"
@@ -986,8 +2249,8 @@ async def _generate_rtl_stream(req: GenerateRTLRequest) -> AsyncGenerator[str, N
         stream = client.chat.completions.create(
             model=req.model_name,
             messages=[
-                {"role": "system", "content": SYSTEM_PROMPT_GENERATE_RTL},
-                {"role": "user", "content": _build_rtl_user_prompt(req.ir, req.extra_instruction)},
+                {"role": "system", "content": build_rtl_system_prompt(req.rtl_language)},
+                {"role": "user", "content": _build_rtl_user_prompt(req.ir, req.extra_instruction, req.rtl_language)},
             ],
             temperature=0.1,
             max_tokens=8192,
@@ -1005,7 +2268,7 @@ async def _generate_rtl_stream(req: GenerateRTLRequest) -> AsyncGenerator[str, N
 
         # 流结束，发送完整代码和 done 标记
         clean_code = _extract_verilog(accumulated)
-        yield f"data: {json.dumps({'done': True, 'rtl_code': clean_code, 'module_name': req.ir.module_name, 'total_chars': len(clean_code)})}\n\n"
+        yield f"data: {json.dumps({'done': True, 'rtl_code': clean_code, 'rtl_language': req.rtl_language, 'module_name': req.ir.module_name, 'total_chars': len(clean_code)})}\n\n"
 
     except (APIError, APIConnectionError, APITimeoutError, AuthenticationError) as e:
         logger.error(f"Stream error: {e}")
@@ -1030,11 +2293,11 @@ async def generate_all_in_one(req: NL2IRRequest, _auth=DependsOnAuth):
 
     # Step 1: NL → IR
     try:
-        client = _make_client(req.api_url, req.api_key)
+        client = _make_client(req.api_url, req.api_key, api_protocol=req.api_protocol)
         response = client.chat.completions.create(
             model=req.model_name,
             messages=[
-                {"role": "system", "content": SYSTEM_PROMPT_NL2IR},
+                {"role": "system", "content": NL2IR_PHASE1_SYSTEM},
                 {"role": "user", "content": _build_nl2ir_user_prompt(req.message, req.extra_instruction)},
             ],
             temperature=0.2,
@@ -1102,10 +2365,12 @@ async def generate_all_in_one(req: NL2IRRequest, _auth=DependsOnAuth):
     gen_req = GenerateRTLRequest(
         api_url=req.api_url,
         api_key=req.api_key,
+        api_protocol=req.api_protocol,
         model_name=req.model_name,
         ir=ir,
         stream=True,
         extra_instruction=req.extra_instruction,
+        rtl_language=req.rtl_language,
     )
 
     return StreamingResponse(
@@ -1128,6 +2393,7 @@ async def _generate_all_in_one_stream(
     # 先发送 IR 和检查结果元数据
     meta = {
         "stage": "meta",
+        "rtl_language": gen_req.rtl_language,
         "ir": ir.model_dump(),
         "warnings_count": len(ctx.warnings),
         "warnings": [w.model_dump() for w in ctx.warnings[:3]],
@@ -1159,12 +2425,30 @@ async def auth_token(username: str = "", password: str = ""):
         raise HTTPException(status_code=401, detail="用户名或密码错误")
 
     from jose import jwt as jose_jwt
-    payload = {"sub": username, "iat": int(time.time())}
+    payload = {"sub": username, "iat": int(time.time()), "exp": int(time.time()) + 86400}
     token = jose_jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
     return {"token": token, "message": "认证成功"}
 
 
 # ── 全局异常处理 ──────────────────────────────────────────────
+
+@app.exception_handler(ValueError)
+async def value_error_handler(request: Request, exc: ValueError):
+    """统一拦截数据校验错误，返回结构化中文提示"""
+    logger.warning(f"ValueError on {request.url}: {exc}")
+    return JSONResponse(
+        status_code=422,
+        content={
+            "status": "error",
+            "error_detail": str(exc),
+            "message": {
+                "role": "assistant",
+                "content": f"数据校验失败：{exc}",
+                "timestamp": time.time(),
+            },
+        },
+    )
+
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):

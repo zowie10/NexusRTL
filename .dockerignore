@@ -1,0 +1,34 @@
+# Git
+.git
+.gitignore
+
+# 前端构建缓存与测试
+frontend/node_modules
+frontend/dist
+frontend/.vite
+frontend/tests
+
+# 后端缓存/测试/工作目录
+backend/work
+backend/tests
+backend/__pycache__
+**/__pycache__
+**/*.pyc
+
+# 文档、视频、本地输出与根目录截图（保留 frontend/public 与 frontend/src 静态图片！）
+*.md
+docs
+phtot
+promo-video
+output
+.playwright-cli
+/*.png
+/*.jpg
+/*.jpeg
+/*.gif
+/*.bat
+
+# 其他
+.reasonix
+.env
+*.log
