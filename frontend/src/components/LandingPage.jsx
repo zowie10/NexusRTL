@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import {
   GitBranch, BookOpen, Rocket, Menu, X, Globe, Copy, Check,
-  ChevronDown, ArrowRight, ArrowUpRight, Layers, ShieldCheck, Cpu, Activity, Sparkles
+  ChevronDown, ArrowRight, ArrowUpRight, Layers, ShieldCheck, Cpu, Activity, Sparkles,
+  FileCode2, CheckCircle2, AlertTriangle, Terminal, Wand2
 } from 'lucide-react';
 import ModelStatus from './ModelStatus';
 import './LandingPage.css';
@@ -73,11 +74,11 @@ const i18n = {
     card1Tag: 'Structured Hardware IR',
     card1Title: '先建模，再写码',
     card1Text: '将自然语言规格自动拆解为接口定义、时序 FSM、控制数据流与边界约束四维可编辑表格。每一根信号位宽、符号性与跨时钟域属性都清晰可控。',
-    card1Chips: ['四维结构化 IR', '双向可视编辑', '可导出 JSON'],
+    card1Chips: ['四维结构化 IR', '双向可视编辑', 'PNG 长图 & JSON 导出'],
     card2Tag: 'Static Check & Self-Healing',
     card2Title: '缺陷前置拦截与自愈',
     card2Text: '在生成第一行 RTL 代码之前，静态检查引擎自动扫描未驱动端口、位宽失配、锁存器隐患与异常逻辑漏洞，并通过交互式追问一键修复。',
-    card2Chips: ['零幻觉门控', 'AI 追问澄清', '一键自动修复'],
+    card2Chips: ['零幻觉门控', 'AI 追问澄清', '一键自愈与全量复制'],
     card3Tag: 'RTL to Simulation Loop',
     card3Title: '一键生成代码与验证闭环',
     card3Text: '检查通过后自动生成可综合 Verilog / SystemVerilog 模块与自检 Testbench，支持项目文件夹持久化管理与仿真闭环，一人即是一支芯片前端团队。',
@@ -113,11 +114,11 @@ const i18n = {
     card1Tag: 'Structured Hardware IR',
     card1Title: 'Model First, Code Second',
     card1Text: 'Automatically distill natural language specs into editable 4D Hardware IR tables—interfaces, timing FSMs, control/data paths, and constraints—before synthesis.',
-    card1Chips: ['4D Hardware IR', 'Live Inspector', 'Exportable JSON'],
+    card1Chips: ['4D Hardware IR', 'Live Inspector', 'PNG & JSON Export'],
     card2Tag: 'Static Check & Self-Healing',
     card2Title: 'Pre-RTL Defect Interception',
     card2Text: 'Catch undriven ports, bit-width mismatches, latch risks, and CDC gaps before emitting a single line of RTL, with guided AI clarification and one-click auto-fix.',
-    card2Chips: ['Strict Check Gate', 'Guided Q&A', 'One-Click Fix'],
+    card2Chips: ['Strict Check Gate', 'Guided Q&A', 'One-Click Heal'],
     card3Tag: 'RTL to Simulation Loop',
     card3Title: 'RTL, Testbench & Verification',
     card3Text: 'Emit clean synthesizable Verilog or SystemVerilog paired with self-checking Testbenches—a complete front-end engineering loop in one workspace.',
@@ -141,7 +142,7 @@ const i18n = {
 
 export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs, isAuthenticated, modelName, lang = 'zh', onLanguage }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [activeNav, setActiveNav] = useState(null);
+  const [hoverCharIdx, setHoverCharIdx] = useState(null);
   const [showTip, setShowTip] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [scrollProgress, setScrollProgress] = useState(0);
@@ -149,6 +150,9 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
   const [cloneIdx, setCloneIdx] = useState(0);
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [scanRow, setScanRow] = useState(0);
+  const [irDimTab, setIrDimTab] = useState('interface');
+  const [healFixed, setHealFixed] = useState(true);
+  const [rtlPreviewTab, setRtlPreviewTab] = useState('rtl');
   const [pipelineBeat, setPipelineBeat] = useState(0);
   const [hoverStep, setHoverStep] = useState(null);
   const [customCursor] = useState(() => (
@@ -160,6 +164,7 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
   const t = i18n[lang];
 
   const heroRef = useRef(null);
+  const closingRef = useRef(null);
   const fieldCanvasRef = useRef(null);
   const cursorCoreRef = useRef(null);
   const cursorRingRef = useRef(null);
@@ -214,7 +219,7 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
     return () => observer.disconnect();
   }, []);
 
-  // 全屏交互式芯片版图（Silicon Die Floorplan & Bus Signal Mesh）+ 点击时钟同步脉冲波 + 专属光刻精密光标
+  // 首屏原创芯片视觉：3nm 硅晶圆裸片光刻显影阵列（Silicon Wafer Die Lithography）+ 点击时钟树曼哈顿级联 + 光刻光标与 X-Ray 透视同步
   useEffect(() => {
     const canvas = fieldCanvasRef.current;
     if (!canvas) return undefined;
@@ -224,115 +229,29 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 
-    const GRID = 40;
+    const DIE_W = 86;
+    const DIE_H = 58;
+    const GAP = 6;
+    const STEP_X = DIE_W + GAP;
+    const STEP_Y = DIE_H + GAP;
+
     let width = 0;
     let height = 0;
+    let cols = 0;
+    let rows = 0;
+    let originX = 0;
+    let originY = 0;
+    let cells = []; // 每颗晶圆裸片的持久光刻显影余晖状态
     let rafId;
-    let scanPhase = -0.3;
+    let time = 0;
 
-    let macros = [];      // 芯片 IP 宏模块（ALU / FIFO / FSM / UART 等）
-    let routes = [];      // 45°/90° 金属互连走线与平行总线
-    let vias = [];        // 过孔焊盘（Via pads）
-    let packets = [];     // 沿走线穿梭的时钟/数据信号光包
-    const pulses = [];    // 点击触发的全局时钟同步波
-
+    const cascades = []; // 点击触发的同步时钟树曼哈顿级联（tile-by-tile 秩序扩散，绝不杂乱）
     const viewPointer = { x: -999, y: -999 };
     const pointer = { x: -999, y: -999, active: false };
     const ringPos = { x: -999, y: -999, init: false };
+    const invertState = { active: false, action: false, down: false, r: 0 };
 
-    const SIGNAL_COLORS = [
-      { r: 0, g: 122, b: 255 },    // Clock / Silicon Blue
-      { r: 13, g: 148, b: 136 },   // Data Path Teal
-      { r: 202, g: 138, b: 4 },    // Copper Gold Interconnect
-      { r: 99, g: 102, b: 241 },   // Control Indigo
-    ];
-
-    const IP_LABELS = [
-      'IR_CORE', 'FSM_CTRL', 'FIFO_16x8', 'UART_TX',
-      'ALU_32B', 'PLL_CLK', 'AXI_BUS', 'CDC_SYNC',
-      'SPI_M0', 'SRAM_4K', 'CHK_GATE', 'TB_DRV',
-    ];
-
-    // 确定性伪随机，保证缩放/重绘时芯片版图构图稳定美观
-    const mulberry32 = (seed) => {
-      let a = seed;
-      return () => {
-        a |= 0;
-        a = (a + 0x6D2B79F5) | 0;
-        let t = Math.imul(a ^ (a >>> 15), 1 | a);
-        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-      };
-    };
-
-    // 生成真实 EDA 风格的 45° 切角 + 90° 曼哈顿走线折点
-    const buildOctilinearPoints = (x1, y1, x2, y2, flip = false) => {
-      const dx = x2 - x1;
-      const dy = y2 - y1;
-      const adx = Math.abs(dx);
-      const ady = Math.abs(dy);
-      if (adx < 4 || ady < 4) return [{ x: x1, y: y1 }, { x: x2, y: y2 }];
-      const diag = Math.min(adx, ady, 44);
-      const sx = Math.sign(dx);
-      const sy = Math.sign(dy);
-      if (!flip) {
-        const mx = x2 - sx * diag;
-        return [
-          { x: x1, y: y1 },
-          { x: mx, y: y1 },
-          { x: x2, y: y1 + sy * diag },
-          { x: x2, y: y2 },
-        ];
-      }
-      const my = y2 - sy * diag;
-      return [
-        { x: x1, y: y1 },
-        { x: x1, y: my },
-        { x: x1 + sx * diag, y: y2 },
-        { x: x2, y: y2 },
-      ];
-    };
-
-    const measurePolyline = (pts) => {
-      const segs = [];
-      let total = 0;
-      for (let i = 0; i < pts.length - 1; i++) {
-        const len = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
-        segs.push(len);
-        total += len;
-      }
-      return { segs, total: Math.max(1, total) };
-    };
-
-    const samplePolyline = (route, tNorm) => {
-      let target = Math.max(0, Math.min(1, tNorm)) * route.total;
-      for (let i = 0; i < route.segs.length; i++) {
-        const len = route.segs[i];
-        if (target <= len || i === route.segs.length - 1) {
-          const r = len > 0 ? target / len : 0;
-          const a = route.pts[i];
-          const b = route.pts[i + 1];
-          return { x: a.x + (b.x - a.x) * r, y: a.y + (b.y - a.y) * r };
-        }
-        target -= len;
-      }
-      return route.pts[0];
-    };
-
-    const spawnPacketOnRoute = (routeIdx, dir = 1, boost = false) => {
-      const route = routes[routeIdx];
-      if (!route || packets.length > 52) return;
-      packets.push({
-        routeIdx,
-        t: dir > 0 ? 0 : 1,
-        dir,
-        speed: (boost ? 0.016 : 0.0055) + Math.random() * (boost ? 0.01 : 0.004),
-        color: route.color,
-        boost,
-      });
-    };
-
-    const buildFloorplan = () => {
+    const rebuildWafer = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const rect = heroRef.current?.getBoundingClientRect();
       width = Math.round(rect?.width || window.innerWidth);
@@ -343,127 +262,63 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
       canvas.style.height = `${height}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      const rand = mulberry32(20261206);
-      macros = [];
-      routes = [];
-      vias = [];
-      packets = [];
+      cols = Math.ceil(width / STEP_X) + 1;
+      rows = Math.ceil(height / STEP_Y) + 1;
+      originX = Math.round((width - (cols * STEP_X - GAP)) * 0.5);
+      originY = Math.round((height - (rows * STEP_Y - GAP)) * 0.5);
 
-      // 在左右外围和上下边缘布置芯片 IP 宏模块（避开中间 Hero 标题视觉焦点，保持高级留白）
-      const slots = [
-        { rx: 0.04, ry: 0.14, rw: 0.14, rh: 0.16 },
-        { rx: 0.03, ry: 0.44, rw: 0.15, rh: 0.18 },
-        { rx: 0.05, ry: 0.74, rw: 0.16, rh: 0.15 },
-        { rx: 0.22, ry: 0.09, rw: 0.13, rh: 0.10 },
-        { rx: 0.65, ry: 0.09, rw: 0.13, rh: 0.10 },
-        { rx: 0.81, ry: 0.16, rw: 0.15, rh: 0.17 },
-        { rx: 0.82, ry: 0.46, rw: 0.14, rh: 0.19 },
-        { rx: 0.79, ry: 0.74, rw: 0.16, rh: 0.15 },
-        { rx: 0.24, ry: 0.82, rw: 0.14, rh: 0.10 },
-        { rx: 0.62, ry: 0.82, rw: 0.14, rh: 0.10 },
-      ];
-
-      slots.forEach((s, idx) => {
-        const x = Math.round((s.rx * width) / GRID) * GRID;
-        const y = Math.round((s.ry * height) / GRID) * GRID;
-        const w = Math.max(GRID * 2, Math.round((s.rw * width) / GRID) * GRID);
-        const h = Math.max(GRID * 1.5, Math.round((s.rh * height) / GRID) * GRID);
-        const pins = [
-          { x: x + w, y: y + Math.round(h * 0.35) },
-          { x: x + w, y: y + Math.round(h * 0.65) },
-          { x, y: y + Math.round(h * 0.35) },
-          { x, y: y + Math.round(h * 0.65) },
-          { x: x + Math.round(w * 0.5), y },
-          { x: x + Math.round(w * 0.5), y: y + h },
-        ];
-        macros.push({
-          id: idx,
-          x, y, w, h,
-          label: IP_LABELS[idx % IP_LABELS.length],
-          glow: 0,
-          pins,
-          color: SIGNAL_COLORS[idx % SIGNAL_COLORS.length],
-        });
-      });
-
-      // 连接相邻与跨区 IP 模块的 45°/90° 平行金属总线
-      const pairs = [
-        [0, 1, 2], [1, 2, 2], [0, 3, 2], [3, 4, 3],
-        [4, 5, 2], [5, 6, 2], [6, 7, 2], [2, 8, 2],
-        [8, 9, 3], [9, 7, 2], [1, 8, 1], [6, 9, 1],
-        [3, 5, 1], [0, 2, 1], [5, 7, 1],
-      ];
-
-      pairs.forEach(([aIdx, bIdx, lanes], pairNo) => {
-        const ma = macros[aIdx];
-        const mb = macros[bIdx];
-        if (!ma || !mb) return;
-        const color = SIGNAL_COLORS[pairNo % SIGNAL_COLORS.length];
-        const aRight = ma.x + ma.w < mb.x;
-        const aLeft = mb.x + mb.w < ma.x;
-        for (let lane = 0; lane < lanes; lane++) {
-          const offset = (lane - (lanes - 1) / 2) * 8;
-          let x1, y1, x2, y2;
-          if (aRight) {
-            x1 = ma.x + ma.w;
-            y1 = ma.y + ma.h * 0.5 + offset;
-            x2 = mb.x;
-            y2 = mb.y + mb.h * 0.5 + offset;
-          } else if (aLeft) {
-            x1 = ma.x;
-            y1 = ma.y + ma.h * 0.5 + offset;
-            x2 = mb.x + mb.w;
-            y2 = mb.y + mb.h * 0.5 + offset;
-          } else {
-            const aAbove = ma.y < mb.y;
-            x1 = ma.x + ma.w * 0.5 + offset;
-            y1 = aAbove ? ma.y + ma.h : ma.y;
-            x2 = mb.x + mb.w * 0.5 + offset;
-            y2 = aAbove ? mb.y : mb.y + mb.h;
-          }
-          const pts = buildOctilinearPoints(x1, y1, x2, y2, (pairNo + lane) % 2 === 1);
-          const { segs, total } = measurePolyline(pts);
-          const routeIndex = routes.length;
-          routes.push({
-            pts, segs, total, color,
-            fromMacro: aIdx, toMacro: bIdx,
-            glow: 0,
-            lastInject: 0,
-          });
-          // 在折点与端点放置过孔焊盘（Via pads）
-          for (let k = 0; k < pts.length; k++) {
-            vias.push({ x: pts[k].x, y: pts[k].y, color, glow: 0, routeIdx: routeIndex });
-          }
-        }
-      });
-
-      // 初始自主游走的总线信号包
-      if (!reducedMotion) {
-        const initialCount = Math.min(14, routes.length);
-        for (let i = 0; i < initialCount; i++) {
-          const rIdx = Math.floor(rand() * routes.length);
-          packets.push({
-            routeIdx: rIdx,
-            t: rand(),
-            dir: rand() > 0.5 ? 1 : -1,
-            speed: 0.0045 + rand() * 0.0045,
-            color: routes[rIdx].color,
-            boost: false,
+      cells = [];
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          // 确定性芯片内部功能分区版型（4 种真实 Die 内部几何切分：Core / SRAM / Bus / IO）
+          const variant = (c * 7 + r * 13) % 4;
+          cells.push({
+            c,
+            r,
+            x: originX + c * STEP_X,
+            y: originY + r * STEP_Y,
+            variant,
+            energy: 0,
+            clockFlash: 0,
+            code: `${c.toString(16).toUpperCase().padStart(2, '0')}:${r.toString(16).toUpperCase().padStart(2, '0')}`,
           });
         }
       }
     };
 
-    buildFloorplan();
-    window.addEventListener('resize', buildFloorplan);
+    rebuildWafer();
+    window.addEventListener('resize', rebuildWafer);
 
     const setCursorMode = (mode) => {
       const isAction = mode === 'action';
       const isCard = mode === 'card';
+      const isInvert = mode === 'invert' || mode === 'invert-action';
+      const isInvertAction = mode === 'invert-action';
+      invertState.active = isInvert;
+      invertState.action = isInvertAction;
       cursorCoreRef.current?.classList.toggle('is-action', isAction);
       cursorRingRef.current?.classList.toggle('is-action', isAction);
       cursorCoreRef.current?.classList.toggle('is-card', isCard);
       cursorRingRef.current?.classList.toggle('is-card', isCard);
+      cursorCoreRef.current?.classList.toggle('is-invert', isInvert);
+      cursorRingRef.current?.classList.toggle('is-invert', isInvert);
+      cursorRingRef.current?.classList.toggle('is-invert-action', isInvertAction);
+    };
+
+    const syncCursorTarget = (target) => {
+      if (target?.closest?.('.lp-closing')) {
+        if (target?.closest?.('a, button')) {
+          setCursorMode('invert-action');
+        } else {
+          setCursorMode('invert');
+        }
+      } else if (target?.closest?.('a, button, [role="tab"], .lp-command-bar')) {
+        setCursorMode('action');
+      } else if (target?.closest?.('.lp-showcase-card, .lp-pipeline-card')) {
+        setCursorMode('card');
+      } else {
+        setCursorMode('idle');
+      }
     };
 
     const onPointerMove = (e) => {
@@ -485,13 +340,7 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
         if (cursorRingRef.current) {
           cursorRingRef.current.classList.add('is-visible');
         }
-        if (e.target?.closest?.('a, button, [role="tab"], .lp-command-bar')) {
-          setCursorMode('action');
-        } else if (e.target?.closest?.('.lp-showcase-card, .lp-pipeline-card')) {
-          setCursorMode('card');
-        } else {
-          setCursorMode('idle');
-        }
+        syncCursorTarget(e.target);
       }
 
       const heroRect = heroRef.current?.getBoundingClientRect();
@@ -499,302 +348,359 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
         pointer.active = false;
         return;
       }
-      const x = vx - heroRect.left;
-      const y = vy - heroRect.top;
-      pointer.x = x;
-      pointer.y = y;
+      pointer.x = vx - heroRect.left;
+      pointer.y = vy - heroRect.top;
       pointer.active = true;
-
-      // 电子束探针扫过过孔时实时向对应金属总线注入信号光包
-      if (!reducedMotion) {
-        const now = performance.now();
-        for (let i = 0; i < vias.length; i++) {
-          const v = vias[i];
-          const d = Math.hypot(v.x - x, v.y - y);
-          if (d < 54) {
-            v.glow = Math.max(v.glow, 1 - d / 54);
-            const route = routes[v.routeIdx];
-            if (route && now - route.lastInject > 420) {
-              route.lastInject = now;
-              route.glow = Math.max(route.glow, 0.9);
-              spawnPacketOnRoute(v.routeIdx, Math.random() > 0.5 ? 1 : -1, true);
-            }
-          }
-        }
-      }
     };
 
     const onPointerDown = (e) => {
       const heroRect = heroRef.current?.getBoundingClientRect();
-      if (heroRect && e.clientY >= heroRect.top && e.clientY <= heroRect.bottom) {
-        const x = e.clientX - heroRect.left;
-        const y = e.clientY - heroRect.top;
-        pulses.push({
-          x, y,
-          r: 8,
-          maxR: Math.hypot(width, height) * 0.78,
-          speed: 13,
-          strength: 1,
+      if (heroRect && e.clientY >= heroRect.top && e.clientY <= heroRect.bottom && !e.target?.closest?.('a, button, input, [role="tab"]')) {
+        const px = e.clientX - heroRect.left;
+        const py = e.clientY - heroRect.top;
+        const hitCol = Math.floor((px - originX) / STEP_X);
+        const hitRow = Math.floor((py - originY) / STEP_Y);
+        cascades.push({
+          c0: Math.max(0, Math.min(cols - 1, hitCol)),
+          r0: Math.max(0, Math.min(rows - 1, hitRow)),
+          step: 0,
+          maxStep: 7.5,
+          speed: 0.24,
         });
-        if (pulses.length > 4) pulses.shift();
-        if (!reducedMotion && routes.length) {
-          for (let k = 0; k < 5; k++) {
-            const rIdx = Math.floor(Math.random() * routes.length);
-            spawnPacketOnRoute(rIdx, Math.random() > 0.5 ? 1 : -1, true);
-          }
-        }
+        if (cascades.length > 2) cascades.shift();
       }
+      invertState.down = true;
       cursorCoreRef.current?.classList.add('is-down');
       cursorRingRef.current?.classList.add('is-down');
     };
 
     const onPointerUp = () => {
+      invertState.down = false;
       cursorCoreRef.current?.classList.remove('is-down');
       cursorRingRef.current?.classList.remove('is-down');
     };
 
     const onPointerLeave = () => {
       pointer.active = false;
+      invertState.active = false;
+      invertState.action = false;
+      invertState.down = false;
       cursorCoreRef.current?.classList.remove('is-visible');
       cursorRingRef.current?.classList.remove('is-visible');
+    };
+
+    const onScrollCursor = () => {
+      if (!finePointer || reducedMotion || viewPointer.x < 0 || viewPointer.y < 0) return;
+      const el = document.elementFromPoint(viewPointer.x, viewPointer.y);
+      if (el) syncCursorTarget(el);
     };
 
     window.addEventListener('pointermove', onPointerMove, { passive: true });
     window.addEventListener('pointerdown', onPointerDown, { passive: true });
     window.addEventListener('pointerup', onPointerUp, { passive: true });
     window.addEventListener('pointerleave', onPointerLeave);
+    window.addEventListener('scroll', onScrollCursor, { passive: true });
+
+    // 绘制单颗硅晶圆裸片内部精密微蚀刻（Apple Silicon 裸片微距光影质感：直交建筑分区 + SRAM 微栅纹理 + 状态微光点）
+    const drawDieEtching = (cell, alpha, isClock) => {
+      const { x, y, variant } = cell;
+      const pad = 7;
+      const iw = DIE_W - pad * 2;
+      const ih = DIE_H - pad * 2;
+      const lineTint = isClock ? `rgba(154, 110, 44, ${(0.28 * alpha).toFixed(3)})` : `rgba(20, 20, 19, ${(0.2 * alpha).toFixed(3)})`;
+      const fillTint = isClock ? `rgba(184, 140, 68, ${(0.085 * alpha).toFixed(3)})` : `rgba(20, 20, 19, ${(0.036 * alpha).toFixed(3)})`;
+      const finTint = isClock ? `rgba(176, 132, 62, ${(0.14 * alpha).toFixed(3)})` : `rgba(20, 20, 19, ${(0.075 * alpha).toFixed(3)})`;
+
+      ctx.strokeStyle = lineTint;
+      ctx.fillStyle = fillTint;
+      ctx.lineWidth = 0.75;
+
+      const drawFinTexture = (rx, ry, rw, rh) => {
+        ctx.strokeStyle = finTint;
+        ctx.lineWidth = 0.55;
+        ctx.beginPath();
+        for (let fx = rx + 4; fx < rx + rw - 2; fx += 4) {
+          ctx.moveTo(fx, ry + 2.5);
+          ctx.lineTo(fx, ry + rh - 2.5);
+        }
+        ctx.stroke();
+        ctx.strokeStyle = lineTint;
+        ctx.lineWidth = 0.75;
+      };
+
+      if (variant === 0) {
+        // 左侧主逻辑核 + 右侧双 SRAM 阵列（带细密 FinFET 栅格纹理）
+        const lw = iw * 0.54;
+        const rw = iw * 0.4;
+        ctx.fillRect(x + pad, y + pad, lw, ih);
+        ctx.strokeRect(x + pad, y + pad, lw, ih);
+        drawFinTexture(x + pad, y + pad, lw, ih);
+        ctx.strokeRect(x + pad + iw * 0.6, y + pad, rw, ih * 0.44);
+        ctx.strokeRect(x + pad + iw * 0.6, y + pad + ih * 0.56, rw, ih * 0.44);
+      } else if (variant === 1) {
+        // 顶部高速总线桥 + 下方三列流水线单元
+        ctx.fillRect(x + pad, y + pad, iw, ih * 0.28);
+        ctx.strokeRect(x + pad, y + pad, iw, ih * 0.28);
+        const colW = (iw - 8) / 3;
+        for (let k = 0; k < 3; k++) {
+          const bx = x + pad + k * (colW + 4);
+          const by = y + pad + ih * 0.4;
+          const bh = ih * 0.6;
+          if (k === 1) {
+            ctx.fillRect(bx, by, colW, bh);
+            drawFinTexture(bx, by, colW, bh);
+          }
+          ctx.strokeRect(bx, by, colW, bh);
+        }
+      } else if (variant === 2) {
+        // 中心运算核 + 两侧高精度 I/O 焊盘引脚
+        const cw = iw * 0.66;
+        const cxBox = x + pad + iw * 0.17;
+        ctx.fillRect(cxBox, y + pad, cw, ih);
+        ctx.strokeRect(cxBox, y + pad, cw, ih);
+        drawFinTexture(cxBox, y + pad, cw, ih);
+        for (let k = 0; k < 4; k++) {
+          const py = y + pad + 5 + k * 10.5;
+          ctx.beginPath();
+          ctx.moveTo(x + pad, py);
+          ctx.lineTo(x + pad + iw * 0.12, py);
+          ctx.moveTo(x + pad + iw * 0.88, py);
+          ctx.lineTo(x + pad + iw, py);
+          ctx.stroke();
+        }
+      } else {
+        // 双对称缓存阵列 + 中央互连通道
+        const hw = iw * 0.45;
+        ctx.fillRect(x + pad, y + pad, hw, ih * 0.64);
+        ctx.strokeRect(x + pad, y + pad, hw, ih * 0.64);
+        drawFinTexture(x + pad, y + pad, hw, ih * 0.64);
+        ctx.strokeRect(x + pad + iw * 0.55, y + pad + ih * 0.36, hw, ih * 0.64);
+      }
+
+      // 左上角洁净室状态微光指示点（极精微 1.4px）
+      ctx.fillStyle = isClock
+        ? `rgba(184, 134, 48, ${(0.85 * alpha).toFixed(3)})`
+        : `rgba(0, 112, 243, ${(0.72 * alpha).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(x + pad + 3, y + pad + 3, 1.35, 0, Math.PI * 2);
+      ctx.fill();
+    };
 
     const render = () => {
       ctx.clearRect(0, 0, width, height);
+      if (!reducedMotion) time += 0.012;
 
-      // 弹簧阻尼更新光刻外环位置（使用视口坐标，整页流畅跟随）
+      // 弹簧阻尼更新光刻光标外环 + 同步底部深色横幅隐藏芯片 X-Ray 透视圆孔
       if (finePointer && !reducedMotion && ringPos.init && cursorRingRef.current) {
         ringPos.x += (viewPointer.x - ringPos.x) * 0.19;
         ringPos.y += (viewPointer.y - ringPos.y) * 0.19;
         cursorRingRef.current.style.transform = `translate3d(${ringPos.x.toFixed(1)}px, ${ringPos.y.toFixed(1)}px, 0)`;
-      }
 
-      // EUV 斜向光刻曝光扫描光束（每周期轻柔掠过整张芯片版图）
-      scanPhase += 0.0042;
-      if (scanPhase > 1.75) scanPhase = -0.35;
-      const scanX = scanPhase * (width + height * 0.45);
-      if (scanPhase > -0.2 && scanPhase < 1.25) {
-        const beamGrad = ctx.createLinearGradient(scanX - 110, 0, scanX + 110, height * 0.35);
-        beamGrad.addColorStop(0, 'rgba(0, 122, 255, 0)');
-        beamGrad.addColorStop(0.5, 'rgba(0, 122, 255, 0.045)');
-        beamGrad.addColorStop(1, 'rgba(202, 138, 4, 0)');
-        ctx.fillStyle = beamGrad;
-        ctx.beginPath();
-        ctx.moveTo(scanX - 90, 0);
-        ctx.lineTo(scanX + 90, 0);
-        ctx.lineTo(scanX - height * 0.35 + 90, height);
-        ctx.lineTo(scanX - height * 0.35 - 90, height);
-        ctx.closePath();
-        ctx.fill();
-      }
-
-      // 更新全局时钟脉冲波
-      for (let i = pulses.length - 1; i >= 0; i--) {
-        const p = pulses[i];
-        p.r += p.speed;
-        p.strength = Math.max(0, 1 - p.r / p.maxR);
-        if (p.r >= p.maxR) pulses.splice(i, 1);
-      }
-
-      // ── 1. 极淡微米光刻坐标系十字栅格（仅在光标附近柔和显影）──
-      if (pointer.active) {
-        const probeR = 230;
-        const sx = Math.max(0, Math.floor((pointer.x - probeR) / GRID) * GRID);
-        const ex = Math.min(width, Math.ceil((pointer.x + probeR) / GRID) * GRID);
-        const sy = Math.max(0, Math.floor((pointer.y - probeR) / GRID) * GRID);
-        const ey = Math.min(height, Math.ceil((pointer.y + probeR) / GRID) * GRID);
-        ctx.lineWidth = 0.75;
-        for (let x = sx; x <= ex; x += GRID) {
-          for (let y = sy; y <= ey; y += GRID) {
-            const d = Math.hypot(x - pointer.x, y - pointer.y);
-            if (d < probeR) {
-              const s = 1 - d / probeR;
-              ctx.strokeStyle = `rgba(0, 122, 255, ${s * s * 0.24})`;
-              ctx.beginPath();
-              ctx.moveTo(x - 3, y);
-              ctx.lineTo(x + 3, y);
-              ctx.moveTo(x, y - 3);
-              ctx.lineTo(x, y + 3);
-              ctx.stroke();
-            }
+        if (closingRef.current) {
+          const targetR = invertState.active
+            ? (invertState.down ? 50 : invertState.action ? 78 : 66)
+            : 0;
+          invertState.r += (targetR - invertState.r) * 0.22;
+          if (invertState.r > 0.4) {
+            const cRect = closingRef.current.getBoundingClientRect();
+            const lx = ringPos.x - cRect.left;
+            const ly = ringPos.y - cRect.top;
+            closingRef.current.style.setProperty('--xray-x', `${lx.toFixed(1)}px`);
+            closingRef.current.style.setProperty('--xray-y', `${ly.toFixed(1)}px`);
+            closingRef.current.style.setProperty('--xray-r', `${Math.max(0, invertState.r - 1.2).toFixed(1)}px`);
+          } else if (invertState.r !== 0) {
+            invertState.r = 0;
+            closingRef.current.style.setProperty('--xray-r', '0px');
           }
         }
       }
 
-      // ── 2. 绘制芯片 IP 宏模块（Die Floorplan Blocks）──
-      ctx.font = '600 9.5px "JetBrains Mono", ui-monospace, Menlo, monospace';
-      for (let i = 0; i < macros.length; i++) {
-        const m = macros[i];
-        const cx = m.x + m.w * 0.5;
-        const cy = m.y + m.h * 0.5;
-        let hoverBoost = 0;
+      // 推进点击时钟树曼哈顿级联步进
+      for (let i = cascades.length - 1; i >= 0; i--) {
+        const cs = cascades[i];
+        cs.step += cs.speed;
+        if (cs.step > cs.maxStep + 1.5) cascades.splice(i, 1);
+      }
+
+      const halfW = width * 0.5;
+      const halfH = height * 0.5;
+      const maxEdge = Math.hypot(halfW, halfH);
+
+      // 洁净室慢速 EUV 巡检光带（无需移动鼠标，首屏也有从容高级的硅片光泽流过）
+      const sweepCycle = (time * 0.14) % 2.4; // 0..1.35 扫过屏幕，1.35..2.4 静谧留白
+      const sweepPos = sweepCycle < 1.35 ? sweepCycle * (width + height * 0.45) - height * 0.2 : -9999;
+
+      // 当前鼠标命中的硅晶圆 Die 坐标
+      const hoverC = pointer.active ? Math.floor((pointer.x - originX) / STEP_X) : -99;
+      const hoverR = pointer.active ? Math.floor((pointer.y - originY) / STEP_Y) : -99;
+
+      // ── ASML 光刻步进机划片道微米对准轴（仅沿当前聚焦裸片的行列划片道轻柔显影，克制精准）──
+      if (pointer.active && hoverC >= 0 && hoverC < cols && hoverR >= 0 && hoverR < rows) {
+        const laneX = originX + hoverC * STEP_X - GAP * 0.5;
+        const laneY = originY + hoverR * STEP_Y - GAP * 0.5;
+        const focusX = originX + hoverC * STEP_X + DIE_W * 0.5;
+        const focusY = originY + hoverR * STEP_Y + DIE_H * 0.5;
+        const span = 240;
+
+        const hGrad = ctx.createLinearGradient(focusX - span, laneY, focusX + span, laneY);
+        hGrad.addColorStop(0, 'rgba(176, 132, 62, 0)');
+        hGrad.addColorStop(0.5, 'rgba(176, 132, 62, 0.24)');
+        hGrad.addColorStop(1, 'rgba(176, 132, 62, 0)');
+        ctx.strokeStyle = hGrad;
+        ctx.lineWidth = 0.85;
+        ctx.beginPath();
+        ctx.moveTo(focusX - span, laneY);
+        ctx.lineTo(focusX + span, laneY);
+        ctx.moveTo(focusX - span, laneY + STEP_Y);
+        ctx.lineTo(focusX + span, laneY + STEP_Y);
+        ctx.stroke();
+
+        const vGrad = ctx.createLinearGradient(laneX, focusY - span, laneX, focusY + span);
+        vGrad.addColorStop(0, 'rgba(176, 132, 62, 0)');
+        vGrad.addColorStop(0.5, 'rgba(176, 132, 62, 0.24)');
+        vGrad.addColorStop(1, 'rgba(176, 132, 62, 0)');
+        ctx.strokeStyle = vGrad;
+        ctx.beginPath();
+        ctx.moveTo(laneX, focusY - span);
+        ctx.lineTo(laneX, focusY + span);
+        ctx.moveTo(laneX + STEP_X, focusY - span);
+        ctx.lineTo(laneX + STEP_X, focusY + span);
+        ctx.stroke();
+      }
+
+      ctx.font = '500 8.5px "JetBrains Mono", ui-monospace, Menlo, monospace';
+
+      for (let i = 0; i < cells.length; i++) {
+        const cell = cells[i];
+        const cx = cell.x + DIE_W * 0.5;
+        const cy = cell.y + DIE_H * 0.5;
+
+        // 边缘柔和渐隐（让整张晶圆浮于温润留白画布之中）
+        const edgeRatio = Math.hypot((cx - halfW) * 0.85, cy - halfH) / Math.max(1, maxEdge);
+        const edgeMask = Math.max(0, Math.min(1, 1.15 - edgeRatio * 0.96));
+        if (edgeMask <= 0.02) continue;
+
+        // 标题正中适度退让，保证文字与按钮永远绝对清晰
+        const centerDist = Math.hypot((cx - halfW) / Math.max(260, width * 0.28), (cy - halfH * 0.96) / Math.max(180, height * 0.3));
+        const safeZone = Math.min(1, 0.34 + Math.max(0, centerDist - 0.55) * 0.92);
+
+        // 1. 洁净室自动斜向 EUV 巡检微显影
+        let sweepGlow = 0;
+        if (sweepPos > -5000) {
+          const diagDist = Math.abs((cx + cy * 0.36) - sweepPos);
+          if (diagDist < 120) {
+            const s = Math.cos((diagDist / 120) * Math.PI * 0.5);
+            sweepGlow = s * s * 0.36;
+          }
+        }
+
+        // 2. 鼠标 EUV 光刻曝光激励（主命中的 Die 满幅显影，十字相邻柔和伴随，移开后丝滑余晖缓退）
+        let hoverTarget = 0;
         if (pointer.active) {
-          const d = Math.hypot(cx - pointer.x, cy - pointer.y);
-          if (d < 260) hoverBoost = (1 - d / 260) * 0.9;
+          const dc = Math.abs(cell.c - hoverC);
+          const dr = Math.abs(cell.r - hoverR);
+          if (dc === 0 && dr === 0) hoverTarget = 1;
+          else if (dc + dr === 1) hoverTarget = 0.42;
+          else if (dc === 1 && dr === 1) hoverTarget = 0.2;
         }
-        for (let p = 0; p < pulses.length; p++) {
-          const pl = pulses[p];
-          const band = Math.abs(Math.hypot(cx - pl.x, cy - pl.y) - pl.r);
-          if (band < 70) hoverBoost = Math.max(hoverBoost, (1 - band / 70) * pl.strength);
-        }
-        // EUV 光刻扫描束掠过宏模块时柔和泛亮
-        const diagX = scanX - cy * 0.35;
-        const beamDist = Math.abs(cx - diagX);
-        if (beamDist < 95) hoverBoost = Math.max(hoverBoost, (1 - beamDist / 95) * 0.48);
-        m.glow += (hoverBoost - m.glow) * 0.14;
-
-        const { r, g, b } = m.color;
-        const gAlpha = m.glow;
-
-        // 宏模块微填充与精细虚实描边
-        ctx.fillStyle = gAlpha > 0.04
-          ? `rgba(${r}, ${g}, ${b}, ${0.015 + gAlpha * 0.055})`
-          : 'rgba(20, 20, 19, 0.014)';
-        ctx.strokeStyle = gAlpha > 0.04
-          ? `rgba(${r}, ${g}, ${b}, ${0.12 + gAlpha * 0.36})`
-          : 'rgba(20, 20, 19, 0.075)';
-        ctx.lineWidth = gAlpha > 0.15 ? 1.15 : 0.85;
-        ctx.beginPath();
-        ctx.roundRect(m.x, m.y, m.w, m.h, 8);
-        ctx.fill();
-        ctx.stroke();
-
-        // 内部微电路门阵列纹理线（极细）
-        ctx.strokeStyle = gAlpha > 0.08
-          ? `rgba(${r}, ${g}, ${b}, ${0.06 + gAlpha * 0.12})`
-          : 'rgba(20, 20, 19, 0.032)';
-        ctx.lineWidth = 0.6;
-        const stripeStep = 14;
-        for (let sx = m.x + 14; sx < m.x + m.w - 10; sx += stripeStep) {
-          ctx.beginPath();
-          ctx.moveTo(sx, m.y + 22);
-          ctx.lineTo(sx, m.y + m.h - 10);
-          ctx.stroke();
+        const combinedTarget = Math.max(hoverTarget, sweepGlow);
+        if (combinedTarget > cell.energy) {
+          cell.energy += (combinedTarget - cell.energy) * 0.24;
+        } else {
+          cell.energy *= 0.94;
+          if (cell.energy < 0.006) cell.energy = 0;
         }
 
-        // 模块左上角光刻丝印标签（如 IR_CORE / FIFO_16x8）与右上角状态 LED 心跳灯
-        ctx.fillStyle = gAlpha > 0.08
-          ? `rgba(${r}, ${g}, ${b}, ${0.42 + gAlpha * 0.52})`
-          : 'rgba(20, 20, 19, 0.24)';
-        ctx.fillText(m.label, m.x + 10, m.y + 15);
-
-        ctx.fillStyle = gAlpha > 0.12
-          ? `rgba(${r}, ${g}, ${b}, ${0.55 + gAlpha * 0.45})`
-          : 'rgba(20, 20, 19, 0.16)';
-        ctx.beginPath();
-        ctx.arc(m.x + m.w - 11, m.y + 12, gAlpha > 0.15 ? 2.6 : 1.7, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // ── 3. 绘制 45°/90° 芯片金属互连走线（Metal Interconnects）──
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      for (let i = 0; i < routes.length; i++) {
-        const rt = routes[i];
-        rt.glow *= 0.94;
-        const { r, g, b } = rt.color;
-        ctx.strokeStyle = rt.glow > 0.04
-          ? `rgba(${r}, ${g}, ${b}, ${0.12 + rt.glow * 0.44})`
-          : 'rgba(20, 20, 19, 0.068)';
-        ctx.lineWidth = rt.glow > 0.1 ? 1.35 : 0.9;
-        ctx.beginPath();
-        ctx.moveTo(rt.pts[0].x, rt.pts[0].y);
-        for (let k = 1; k < rt.pts.length; k++) {
-          ctx.lineTo(rt.pts[k].x, rt.pts[k].y);
-        }
-        ctx.stroke();
-      }
-
-      // ── 4. 绘制过孔焊盘（Via Pads）──
-      for (let i = 0; i < vias.length; i++) {
-        const v = vias[i];
-        let pGlow = 0;
-        if (pointer.active) {
-          const d = Math.hypot(v.x - pointer.x, v.y - pointer.y);
-          if (d < 160) pGlow = (1 - d / 160) * 0.85;
-        }
-        for (let p = 0; p < pulses.length; p++) {
-          const pl = pulses[p];
-          const band = Math.abs(Math.hypot(v.x - pl.x, v.y - pl.y) - pl.r);
-          if (band < 48) pGlow = Math.max(pGlow, (1 - band / 48) * pl.strength);
-        }
-        v.glow = Math.max(v.glow * 0.92, pGlow);
-        const { r, g, b } = v.color;
-        ctx.fillStyle = '#f7f6f2';
-        ctx.strokeStyle = v.glow > 0.06
-          ? `rgba(${r}, ${g}, ${b}, ${0.28 + v.glow * 0.7})`
-          : 'rgba(20, 20, 19, 0.14)';
-        ctx.lineWidth = v.glow > 0.2 ? 1.4 : 0.9;
-        ctx.beginPath();
-        ctx.arc(v.x, v.y, 2.3 + v.glow * 1.4, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-      }
-
-      // ── 5. 沿芯片总线高速游走的时钟/数据信号光包 ──
-      if (!reducedMotion) {
-        if (packets.length < 14 && routes.length && Math.random() < 0.08) {
-          const rIdx = Math.floor(Math.random() * routes.length);
-          spawnPacketOnRoute(rIdx, Math.random() > 0.5 ? 1 : -1, false);
-        }
-
-        for (let i = packets.length - 1; i >= 0; i--) {
-          const pk = packets[i];
-          const rt = routes[pk.routeIdx];
-          if (!rt) {
-            packets.splice(i, 1);
-            continue;
+        // 3. 点击时钟树曼哈顿级联（|dc| + |dr| 精确正交菱形波步进）
+        let clockTarget = 0;
+        for (let k = 0; k < cascades.length; k++) {
+          const cs = cascades[k];
+          const manhattan = Math.abs(cell.c - cs.c0) + Math.abs(cell.r - cs.r0);
+          const diff = Math.abs(manhattan - cs.step);
+          if (diff < 1.15) {
+            const fade = Math.max(0, 1 - cs.step / cs.maxStep);
+            const pulse = (1 - diff / 1.15) * fade;
+            clockTarget = Math.max(clockTarget, pulse);
           }
-          pk.t += pk.speed * pk.dir;
-          if (pk.t > 1 || pk.t < 0) {
-            // 信号抵达目标 IP 模块时，微微点亮该模块
-            const destIdx = pk.dir > 0 ? rt.toMacro : rt.fromMacro;
-            if (macros[destIdx]) macros[destIdx].glow = Math.max(macros[destIdx].glow, pk.boost ? 0.95 : 0.45);
-            packets.splice(i, 1);
-            continue;
-          }
-          const head = samplePolyline(rt, pk.t);
-          const tail = samplePolyline(rt, pk.t - pk.dir * (pk.boost ? 0.14 : 0.09));
-          const { r, g, b } = pk.color;
+        }
+        if (clockTarget > cell.clockFlash) {
+          cell.clockFlash += (clockTarget - cell.clockFlash) * 0.38;
+        } else {
+          cell.clockFlash *= 0.90;
+          if (cell.clockFlash < 0.006) cell.clockFlash = 0;
+        }
 
-          // 信号尾迹渐变光束
-          const grad = ctx.createLinearGradient(tail.x, tail.y, head.x, head.y);
-          grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0)`);
-          grad.addColorStop(1, `rgba(${r}, ${g}, ${b}, ${pk.boost ? 0.9 : 0.62})`);
-          ctx.strokeStyle = grad;
-          ctx.lineWidth = pk.boost ? 2.4 : 1.7;
+        const active = Math.min(1, Math.max(cell.energy, cell.clockFlash));
+        const isClock = cell.clockFlash > cell.energy * 0.85;
+        const breath = (Math.sin(cell.c * 0.42 + cell.r * 0.31 - time * 0.9) + 1) * 0.5;
+        const baseAlpha = (0.03 + breath * 0.02) * edgeMask * safeZone;
+
+        // 裸片外框（极克制建筑线 → 显影后精准浮现）
+        const borderAlpha = baseAlpha + active * 0.25 * edgeMask * (0.52 + safeZone * 0.48);
+        ctx.strokeStyle = isClock
+          ? `rgba(176, 132, 62, ${borderAlpha.toFixed(3)})`
+          : `rgba(20, 20, 19, ${borderAlpha.toFixed(3)})`;
+        ctx.lineWidth = active > 0.25 ? 0.95 : 0.65;
+        ctx.strokeRect(cell.x + 0.5, cell.y + 0.5, DIE_W - 1, DIE_H - 1);
+
+        // 显影态：硅片氧化膜光学珍珠渐变反射 + 微蚀刻结构 + 四角香槟金对准角标 + 晶圆坐标
+        if (active > 0.04) {
+          const vis = active * edgeMask * (0.48 + safeZone * 0.52);
+
+          // 硅片表面随指针角度流动的薄膜干涉高光（Thin-Film Silicon Specular）
+          const sheenOffset = pointer.active
+            ? Math.max(-1, Math.min(1, (pointer.x - cx) / 140)) * 0.25
+            : 0;
+          const sheen = ctx.createLinearGradient(cell.x, cell.y, cell.x + DIE_W, cell.y + DIE_H);
+          const stopMid = Math.max(0.15, Math.min(0.85, 0.5 + sheenOffset));
+          if (isClock) {
+            sheen.addColorStop(0, `rgba(255, 252, 244, ${(vis * 0.68).toFixed(3)})`);
+            sheen.addColorStop(stopMid, `rgba(212, 174, 106, ${(vis * 0.16).toFixed(3)})`);
+            sheen.addColorStop(1, `rgba(255, 255, 255, ${(vis * 0.35).toFixed(3)})`);
+          } else {
+            sheen.addColorStop(0, `rgba(255, 255, 255, ${(vis * 0.72).toFixed(3)})`);
+            sheen.addColorStop(stopMid, `rgba(190, 214, 245, ${(vis * 0.15).toFixed(3)})`);
+            sheen.addColorStop(1, `rgba(232, 214, 184, ${(vis * 0.14).toFixed(3)})`);
+          }
+          ctx.fillStyle = sheen;
+          ctx.fillRect(cell.x + 1, cell.y + 1, DIE_W - 2, DIE_H - 2);
+
+          // 内部架构微蚀刻与 FinFET 栅格纹理
+          drawDieEtching(cell, vis, isClock);
+
+          // 顶部 1px 玻璃镜面高光棱边
+          ctx.strokeStyle = `rgba(255, 255, 255, ${(vis * 0.85).toFixed(3)})`;
+          ctx.lineWidth = 0.9;
           ctx.beginPath();
-          ctx.moveTo(tail.x, tail.y);
-          ctx.lineTo(head.x, head.y);
+          ctx.moveTo(cell.x + 2, cell.y + 1.5);
+          ctx.lineTo(cell.x + DIE_W - 2, cell.y + 1.5);
           ctx.stroke();
 
-          // 信号光点头部
-          ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${pk.boost ? 0.95 : 0.78})`;
+          // 四角 4.5px 香槟金光刻对准角标
+          const tLen = 4.5;
+          ctx.strokeStyle = `rgba(176, 132, 62, ${(vis * 0.84).toFixed(3)})`;
+          ctx.lineWidth = 1.1;
           ctx.beginPath();
-          ctx.arc(head.x, head.y, pk.boost ? 2.8 : 2.0, 0, Math.PI * 2);
-          ctx.fill();
+          ctx.moveTo(cell.x, cell.y + tLen);
+          ctx.lineTo(cell.x, cell.y);
+          ctx.lineTo(cell.x + tLen, cell.y);
+          ctx.moveTo(cell.x + DIE_W - tLen, cell.y);
+          ctx.lineTo(cell.x + DIE_W, cell.y);
+          ctx.lineTo(cell.x + DIE_W, cell.y + tLen);
+          ctx.moveTo(cell.x, cell.y + DIE_H - tLen);
+          ctx.lineTo(cell.x, cell.y + DIE_H);
+          ctx.lineTo(cell.x + tLen, cell.y + DIE_H);
+          ctx.moveTo(cell.x + DIE_W - tLen, cell.y + DIE_H);
+          ctx.lineTo(cell.x + DIE_W, cell.y + DIE_H);
+          ctx.lineTo(cell.x + DIE_W, cell.y + DIE_H - tLen);
+          ctx.stroke();
+
+          // 主显影裸片印出极细晶圆坐标丝印
+          if (vis > 0.36) {
+            ctx.fillStyle = `rgba(116, 92, 54, ${((vis - 0.3) * 0.95).toFixed(3)})`;
+            ctx.fillText(cell.code, cell.x + DIE_W - 31, cell.y + DIE_H - 6);
+          }
         }
-      }
-
-      // ── 6. 点击时钟同步脉冲环（八角形晶圆轮廓波）──
-      for (let p = 0; p < pulses.length; p++) {
-        const pl = pulses[p];
-        ctx.strokeStyle = `rgba(0, 122, 255, ${pl.strength * 0.28})`;
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.arc(pl.x, pl.y, pl.r, 0, Math.PI * 2);
-        ctx.stroke();
-
-        ctx.strokeStyle = `rgba(202, 138, 4, ${pl.strength * 0.18})`;
-        ctx.lineWidth = 0.9;
-        ctx.beginPath();
-        ctx.arc(pl.x, pl.y, Math.max(0, pl.r - 14), 0, Math.PI * 2);
-        ctx.stroke();
       }
 
       if (!reducedMotion) {
@@ -805,11 +711,12 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
     render();
 
     return () => {
-      window.removeEventListener('resize', buildFloorplan);
+      window.removeEventListener('resize', rebuildWafer);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointerleave', onPointerLeave);
+      window.removeEventListener('scroll', onScrollCursor);
       cancelAnimationFrame(rafId);
     };
   }, []);
@@ -881,26 +788,26 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
           />
         </button>
 
-        {/* 右侧极简操作导航（严格保留原有 link 名称与行为） */}
+        {/* 右侧极简操作导航（悬停下划线离开即自动收回，不残留） */}
         <div className="hidden md:flex items-center gap-7">
           <a
             href="#config"
-            onClick={(e) => { e.preventDefault(); setActiveNav('config'); onConfigAPI?.(); }}
-            className={`lp-nav-link ${activeNav === 'config' ? 'is-active' : ''}`}
+            onClick={(e) => { e.preventDefault(); e.currentTarget.blur(); onConfigAPI?.(); }}
+            className="lp-nav-link"
           >
             {t.configAPI}
           </a>
           <a
             href="#contact"
-            onClick={(e) => { e.preventDefault(); setActiveNav('contact'); onContact?.(); }}
-            className={`lp-nav-link ${activeNav === 'contact' ? 'is-active' : ''}`}
+            onClick={(e) => { e.preventDefault(); e.currentTarget.blur(); onContact?.(); }}
+            className="lp-nav-link"
           >
             {t.contact}
           </a>
           <button
             type="button"
-            onClick={() => { toggleLang(); setActiveNav('lang'); }}
-            className={`lp-nav-link inline-flex items-center gap-1.5 ${activeNav === 'lang' ? 'is-active' : ''}`}
+            onClick={(e) => { e.currentTarget.blur(); toggleLang(); }}
+            className="lp-nav-link inline-flex items-center gap-1.5"
           >
             <Globe className="w-3.5 h-3.5" />
             <span>{t.langLabel}</span>
@@ -942,10 +849,47 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
             opacity: Math.max(0.12, 1 - heroParallax * 0.92),
           }}
         >
-        <h1 className="lp-hero-title">
-          <span className="lp-hero-title-inner">
-            <span className="lp-hero-brand">NexusRTL</span>
-            <span className="lp-hero-copilot">Copilot</span>
+        <h1
+          className="lp-hero-title"
+          aria-label="NexusRTL Copilot"
+          onMouseLeave={() => setHoverCharIdx(null)}
+        >
+          <span className="lp-hero-title-inner" aria-hidden="true">
+            <span className="lp-hero-brand">
+              {'NexusRTL'.split('').map((ch, idx) => {
+                const dist = hoverCharIdx === null ? 99 : Math.abs(hoverCharIdx - idx);
+                const lift = dist === 0 ? -7 : dist === 1 ? -3.5 : dist === 2 ? -1.2 : 0;
+                const scale = dist === 0 ? 1.07 : dist === 1 ? 1.025 : 1;
+                return (
+                  <span
+                    key={`b-${idx}`}
+                    className={`lp-title-char ${dist === 0 ? 'is-peak' : dist === 1 ? 'is-near' : ''}`}
+                    style={{ transform: `translateY(${lift}px) scale(${scale})` }}
+                    onMouseEnter={() => setHoverCharIdx(idx)}
+                  >
+                    {ch}
+                  </span>
+                );
+              })}
+            </span>
+            <span className="lp-hero-copilot">
+              {'Copilot'.split('').map((ch, idx) => {
+                const globalIdx = idx + 9;
+                const dist = hoverCharIdx === null ? 99 : Math.abs(hoverCharIdx - globalIdx);
+                const lift = dist === 0 ? -7 : dist === 1 ? -3.5 : dist === 2 ? -1.2 : 0;
+                const scale = dist === 0 ? 1.07 : dist === 1 ? 1.025 : 1;
+                return (
+                  <span
+                    key={`c-${idx}`}
+                    className={`lp-title-char ${dist === 0 ? 'is-peak' : dist === 1 ? 'is-near' : ''}`}
+                    style={{ transform: `translateY(${lift}px) scale(${scale})` }}
+                    onMouseEnter={() => setHoverCharIdx(globalIdx)}
+                  >
+                    {ch}
+                  </span>
+                );
+              })}
+            </span>
           </span>
         </h1>
 
@@ -1073,48 +1017,140 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
         <div className="lp-showcase-stack">
           {/* Card 1: 左图右文 — 4D Hardware IR */}
           <article className="lp-showcase-card lp-reveal" onMouseMove={handleShowcaseMove} onMouseLeave={handleShowcaseLeave}>
-            <div className="lp-showcase-visual">
-              <div className="lp-art-backdrop lp-art-celadon" />
-              <img src="/背景.jpg" alt="" className="lp-art-ink-img" draggable={false} />
-              <div className="lp-art-grid" />
+            <div className="lp-showcase-visual lp-stage-ir">
+              <div className="lp-stage-glow lp-stage-glow-blue" aria-hidden="true" />
+              {/* 芯片光刻底图与晶圆坐标标尺 SVG */}
+              <svg className="lp-stage-schematic" viewBox="0 0 600 420" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+                <defs>
+                  <pattern id="lp-die-grid-1" width="32" height="32" patternUnits="userSpaceOnUse">
+                    <path d="M 32 0 L 0 0 0 32" fill="none" stroke="rgba(148,163,184,0.09)" strokeWidth="0.7" />
+                  </pattern>
+                </defs>
+                <rect width="600" height="420" fill="url(#lp-die-grid-1)" />
+                {/* 45° 金属互连走线 */}
+                <g fill="none" stroke="rgba(56,189,248,0.22)" strokeWidth="1.1">
+                  <path d="M 18 68 H 84 L 116 100 H 152" />
+                  <path d="M 18 78 H 76 L 108 110 H 152" stroke="rgba(56,189,248,0.12)" />
+                  <path d="M 456 320 H 504 L 536 288 H 584" />
+                  <path d="M 456 332 H 512 L 544 300 H 584" stroke="rgba(217,119,6,0.20)" />
+                  <path d="M 36 356 H 124 L 154 326" stroke="rgba(16,185,129,0.22)" />
+                  <path d="M 468 58 H 542 L 570 86" stroke="rgba(148,163,184,0.18)" />
+                </g>
+                {/* 过孔焊盘与光刻十字对准标记 */}
+                <g fill="#0c111b" stroke="rgba(56,189,248,0.45)" strokeWidth="1.2">
+                  <circle cx="84" cy="68" r="3" />
+                  <circle cx="504" cy="320" r="3" />
+                  <circle cx="124" cy="356" r="3" stroke="rgba(16,185,129,0.5)" />
+                </g>
+                <g stroke="rgba(255,255,255,0.2)" strokeWidth="0.9">
+                  <path d="M 28 28 H 42 M 35 21 V 35" />
+                  <path d="M 558 386 H 572 M 565 379 V 393" />
+                </g>
+                <text x="48" y="32" fill="rgba(148,163,184,0.45)" fontSize="9" fontFamily="JetBrains Mono, monospace">DIE_REV // IR_SPEC_V4</text>
+                <text x="434" y="390" fill="rgba(148,163,184,0.42)" fontSize="9" fontFamily="JetBrains Mono, monospace">SYNTH · 4D_SCHEMA</text>
+              </svg>
 
-              <div className="lp-mac-window">
+              <div className="lp-mac-window lp-mac-dark">
                 <div className="lp-mac-bar">
                   <span className="lp-mac-dot" style={{ background: '#ff5f56' }} />
                   <span className="lp-mac-dot" style={{ background: '#ffbd2e' }} />
                   <span className="lp-mac-dot" style={{ background: '#27c93f' }} />
-                  <span className="lp-mac-title lp-mono">uart_tx · Hardware IR Inspector</span>
+                  <span className="lp-mac-title lp-mono">uart_tx · 4D Hardware IR</span>
+                  <div className="ml-auto flex items-center gap-1.5">
+                    <span className="lp-mini-pill lp-mono">PNG</span>
+                    <span className="lp-mini-pill lp-mono">.ir.json</span>
+                  </div>
                 </div>
                 <div className="lp-mac-body">
-                  <div className="flex items-center justify-between mb-2.5">
-                    <span className="text-[11.5px] font-semibold text-[#181816] flex items-center gap-1.5">
-                      <Layers className="w-3.5 h-3.5 text-[#007aff]" />
-                      Interface Definition
-                    </span>
-                    <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-blue-50 text-[#007aff] font-medium">4 signals</span>
-                  </div>
-                  <div className="rounded-xl border border-black/5 overflow-hidden text-[11px] lp-mono">
-                    <div className="grid grid-cols-4 bg-[#f7f7f5] px-2.5 py-1.5 text-[#8c8a82] font-medium">
-                      <span>Signal</span><span>Width</span><span>Dir</span><span>Domain</span>
-                    </div>
+                  {/* 可交互四维 IR 维度切换器 */}
+                  <div className="lp-ir-tabs lp-mono" role="tablist" aria-label="Hardware IR dimensions">
                     {[
-                      ['clk', '1', 'input', 'sys_clk'],
-                      ['rst_n', '1', 'input', 'async_low'],
-                      ['tx_valid', '1', 'input', 'sys_clk'],
-                      ['tx_data', '[7:0]', 'input', 'unsigned'],
-                    ].map(([sig, w, dir, dom], rowIdx) => (
-                      <div key={sig} className={`lp-ir-row grid grid-cols-4 px-2.5 py-1.5 border-t border-black/5 text-[#181816] ${scanRow === rowIdx ? 'is-scanning' : ''}`}>
-                        <span className="font-semibold text-[#007aff]">{sig}</span>
-                        <span>{w}</span>
-                        <span className="text-emerald-700">{dir}</span>
-                        <span className="text-[#575651]">{dom}</span>
-                      </div>
+                      ['interface', lang === 'zh' ? '接口 Interface' : 'Interface'],
+                      ['fsm', lang === 'zh' ? '状态机 FSM' : 'Timing FSM'],
+                      ['dataflow', lang === 'zh' ? '数据流 DataFlow' : 'DataFlow'],
+                    ].map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        role="tab"
+                        aria-selected={irDimTab === id}
+                        onClick={() => setIrDimTab(id)}
+                        className={`lp-ir-tab ${irDimTab === id ? 'is-active' : ''}`}
+                      >
+                        {label}
+                      </button>
                     ))}
+                  </div>
+
+                  {irDimTab === 'interface' && (
+                    <div className="lp-dark-table lp-mono">
+                      <div className="lp-dark-thead grid grid-cols-[1.15fr_0.7fr_0.85fr_1fr]">
+                        <span>Signal</span><span>Width</span><span>Dir</span><span>Domain</span>
+                      </div>
+                      {[
+                        ['clk', '1', 'input', 'sys_clk'],
+                        ['rst_n', '1', 'input', 'async_low'],
+                        ['tx_valid', '1', 'input', 'sys_clk'],
+                        ['tx_data', '[7:0]', 'input', 'unsigned'],
+                      ].map(([sig, w, dir, dom], rowIdx) => (
+                        <div key={sig} className={`lp-dark-row grid grid-cols-[1.15fr_0.7fr_0.85fr_1fr] ${scanRow === rowIdx ? 'is-scanning' : ''}`}>
+                          <span className="font-semibold text-sky-400">{sig}</span>
+                          <span className="text-slate-200">{w}</span>
+                          <span className="text-emerald-400">{dir}</span>
+                          <span className="text-slate-400">{dom}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {irDimTab === 'fsm' && (
+                    <div className="lp-dark-table lp-mono">
+                      <div className="lp-dark-thead grid grid-cols-[0.9fr_1.1fr_1.3fr]">
+                        <span>State</span><span>Next</span><span>Condition</span>
+                      </div>
+                      {[
+                        ['IDLE', 'START', 'tx_valid == 1'],
+                        ['START', 'SHIFT', 'baud_tick'],
+                        ['SHIFT', 'STOP', 'bit_cnt == 7'],
+                        ['STOP', 'IDLE', 'baud_tick'],
+                      ].map(([st, nx, cond], rowIdx) => (
+                        <div key={st} className={`lp-dark-row grid grid-cols-[0.9fr_1.1fr_1.3fr] ${scanRow === rowIdx ? 'is-scanning' : ''}`}>
+                          <span className="font-semibold text-amber-300">{st}</span>
+                          <span className="text-sky-400">→ {nx}</span>
+                          <span className="text-slate-300">{cond}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {irDimTab === 'dataflow' && (
+                    <div className="lp-dark-table lp-mono">
+                      <div className="lp-dark-thead grid grid-cols-[0.95fr_1.65fr]">
+                        <span>Target</span><span>RTL Expression</span>
+                      </div>
+                      {[
+                        ['shift_reg', "{1'b1, tx_data, 1'b0}"],
+                        ['tx_out', 'state == IDLE ? 1 : shift_reg[0]'],
+                        ['tx_busy', 'state != IDLE'],
+                        ['baud_cnt', '(baud_cnt == DIV-1) ? 0 : +1'],
+                      ].map(([sig, expr], rowIdx) => (
+                        <div key={sig} className={`lp-dark-row grid grid-cols-[0.95fr_1.65fr] ${scanRow === rowIdx ? 'is-scanning' : ''}`}>
+                          <span className="font-semibold text-emerald-400">{sig}</span>
+                          <span className="text-slate-300 truncate">{expr}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="lp-window-foot lp-mono">
+                    <span className="flex items-center gap-1.5 text-sky-400">
+                      <span className="lp-live-dot is-blue" />
+                      4D IR · Synced
+                    </span>
+                    <span className="text-slate-400">clk: posedge · 0 latches</span>
                   </div>
                 </div>
               </div>
-
-              <div className="lp-callout-float lp-callout-blue">4D Hardware IR</div>
             </div>
 
             <div className="lp-showcase-copy">
@@ -1130,7 +1166,7 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
             </div>
           </article>
 
-          {/* Card 2: 左文右图 — Static Check & Auto-Fix */}
+          {/* Card 2: 左文右图 — Static Check & Self-Healing */}
           <article className="lp-showcase-card is-reversed lp-reveal" onMouseMove={handleShowcaseMove} onMouseLeave={handleShowcaseLeave}>
             <div className="lp-showcase-copy">
               <span className="lp-showcase-tag">
@@ -1144,89 +1180,215 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
               </div>
             </div>
 
-            <div className="lp-showcase-visual">
-              <div className="lp-art-backdrop lp-art-ochre" />
-              <img src="/背景.jpg" alt="" className="lp-art-ink-img" draggable={false} />
-              <div className="lp-art-grid" />
+            <div className="lp-showcase-visual lp-stage-check">
+              <div className="lp-stage-glow lp-stage-glow-amber" aria-hidden="true" />
+              {/* FSM 状态可达性拓扑与静态审计底图 SVG */}
+              <svg className="lp-stage-schematic" viewBox="0 0 600 420" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+                <defs>
+                  <pattern id="lp-die-grid-2" width="32" height="32" patternUnits="userSpaceOnUse">
+                    <path d="M 32 0 L 0 0 0 32" fill="none" stroke="rgba(251,191,36,0.06)" strokeWidth="0.7" />
+                  </pattern>
+                </defs>
+                <rect width="600" height="420" fill="url(#lp-die-grid-2)" />
+                {/* 左侧/右侧外围状态拓扑节点 */}
+                <g fill="none" stroke="rgba(251,191,36,0.22)" strokeWidth="1.1">
+                  <circle cx="52" cy="96" r="18" />
+                  <circle cx="52" cy="210" r="18" stroke="rgba(52,211,153,0.28)" />
+                  <path d="M 52 114 V 192" strokeDasharray="3 3" />
+                  <circle cx="548" cy="112" r="18" stroke="rgba(52,211,153,0.26)" />
+                  <circle cx="548" cy="296" r="18" stroke="rgba(251,191,36,0.22)" />
+                  <path d="M 548 130 V 278" stroke="rgba(52,211,153,0.18)" />
+                </g>
+                <g fill="rgba(148,163,184,0.45)" fontSize="8.5" fontFamily="JetBrains Mono, monospace">
+                  <text x="41" y="99">S0</text>
+                  <text x="41" y="213">S1</text>
+                  <text x="537" y="115">OK</text>
+                  <text x="536" y="299">CHK</text>
+                  <text x="28" y="388">PRE-RTL GATE // FORMAL_LINT</text>
+                </g>
+              </svg>
 
-              <div className="lp-mac-window">
+              <div className="lp-mac-window lp-mac-dark">
                 <div className="lp-mac-bar">
                   <span className="lp-mac-dot" style={{ background: '#ff5f56' }} />
                   <span className="lp-mac-dot" style={{ background: '#ffbd2e' }} />
                   <span className="lp-mac-dot" style={{ background: '#27c93f' }} />
                   <span className="lp-mac-title lp-mono">Static Checker · Pre-RTL Gate</span>
+                  <button
+                    type="button"
+                    onClick={() => setHealFixed(v => !v)}
+                    className={`ml-auto lp-heal-toggle lp-mono ${healFixed ? 'is-healed' : ''}`}
+                  >
+                    <Wand2 className="w-3 h-3" />
+                    <span>{healFixed ? (lang === 'zh' ? '已自愈 ✓' : 'Healed ✓') : (lang === 'zh' ? '一键自愈' : 'Auto-Fix')}</span>
+                  </button>
                 </div>
                 <div className="lp-mac-body space-y-2.5">
-                  <div className="rounded-xl p-2.5 bg-amber-50/90 border border-amber-200/80">
-                    <div className="flex items-center justify-between text-[11.5px] font-semibold text-amber-900">
-                      <span>Warning · Width Mismatch</span>
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-200/70">IR-CHK-04</span>
+                  {/* 诊断条目卡片（零遮挡） */}
+                  <div className={`lp-check-alert ${healFixed ? 'is-resolved' : ''}`}>
+                    <div className="flex items-center justify-between gap-2 text-[11.5px] font-semibold">
+                      <span className="flex items-center gap-1.5 text-amber-300">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        <span>{lang === 'zh' ? '位宽溢出风险 · Width Mismatch' : 'Warning · Width Mismatch'}</span>
+                      </span>
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-400/15 text-amber-300 lp-mono">IR-CHK-04</span>
                     </div>
-                    <p className="text-[11px] text-amber-800/90 mt-1 mb-0 leading-relaxed">
-                      Output `sum` is 8-bit while `a[7:0] + b[7:0]` requires 9-bit carry bit.
+                    <p className="text-[11px] text-slate-300/90 mt-1 mb-0 leading-relaxed lp-mono">
+                      sum[7:0] cannot hold 9-bit carry from a[7:0] + b[7:0]
                     </p>
                   </div>
-                  <div className="lp-heal-badge rounded-xl p-2.5 bg-emerald-50/90 border border-emerald-200/80 flex items-center justify-between">
-                    <div className="text-[11.5px] text-emerald-900 font-medium flex items-center gap-2">
-                      <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>Updated `sum` width to `[8:0]` · Check Passed</span>
+
+                  {/* 结构化 IR 自愈 Diff 区块 */}
+                  <div className={`lp-diff-card lp-mono ${healFixed ? 'is-active' : ''}`}>
+                    <div className="lp-diff-head">
+                      <span className="flex items-center gap-1.5 text-emerald-300 font-semibold">
+                        <Sparkles className="w-3 h-3" />
+                        <span>{lang === 'zh' ? 'AI 自动修复方案' : 'AI Auto-Heal Patch'}</span>
+                      </span>
+                      <span className="text-[10px] text-emerald-400 font-bold">
+                        {healFixed ? '0 FATAL · PASS' : '1 DEFECT'}
+                      </span>
                     </div>
-                    <span className="text-[10.5px] font-bold text-emerald-700 lp-mono">0 FATAL</span>
+                    <div className="lp-diff-line is-del">
+                      <span>-</span>
+                      <span>output logic [7:0] sum  // overflow risk</span>
+                    </div>
+                    <div className="lp-diff-line is-add">
+                      <span>+</span>
+                      <span>output logic [8:0] sum  // 9-bit carry safe</span>
+                    </div>
                   </div>
-                  <div className="text-[11px] lp-mono text-[#6e6d68] pt-1 flex items-center justify-between">
-                    <span>FSM Reachability · CDC · Latch</span>
-                    <span className="text-emerald-600 font-semibold">Verified ✓</span>
+
+                  {/* 底部检查项清单 */}
+                  <div className="lp-window-foot lp-mono">
+                    <span className="flex items-center gap-2 text-slate-300">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <span>FSM Reachability · CDC · Latch-Free</span>
+                    </span>
+                    <span className="text-emerald-400 font-semibold">Verified ✓</span>
                   </div>
                 </div>
               </div>
-
-              <div className="lp-callout-float lp-callout-amber lp-mono">auto-fix defects</div>
             </div>
           </article>
 
           {/* Card 3: 左图右文 — RTL to Simulation Loop */}
           <article className="lp-showcase-card lp-reveal" onMouseMove={handleShowcaseMove} onMouseLeave={handleShowcaseLeave}>
-            <div className="lp-showcase-visual">
-              <div className="lp-art-backdrop lp-art-indigo" />
-              <img src="/背景.jpg" alt="" className="lp-art-ink-img" draggable={false} />
-              <div className="lp-art-grid" />
+            <div className="lp-showcase-visual lp-stage-sim">
+              <div className="lp-stage-glow lp-stage-glow-emerald" aria-hidden="true" />
+              {/* 示波器纳秒刻度与逻辑分析仪底图 SVG */}
+              <svg className="lp-stage-schematic" viewBox="0 0 600 420" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+                <defs>
+                  <pattern id="lp-die-grid-3" width="40" height="40" patternUnits="userSpaceOnUse">
+                    <path d="M 40 0 L 0 0 0 40" fill="none" stroke="rgba(16,185,129,0.075)" strokeWidth="0.7" />
+                  </pattern>
+                </defs>
+                <rect width="600" height="420" fill="url(#lp-die-grid-3)" />
+                <g fill="rgba(148,163,184,0.4)" fontSize="9" fontFamily="JetBrains Mono, monospace">
+                  <text x="36" y="34">0ns</text>
+                  <text x="156" y="34">20ns</text>
+                  <text x="276" y="34">40ns</text>
+                  <text x="396" y="34">60ns</text>
+                  <text x="516" y="34">80ns</text>
+                  <text x="32" y="390">IVERILOG // SELF-CHECK LOOP</text>
+                </g>
+                <g stroke="rgba(16,185,129,0.14)" strokeWidth="1" strokeDasharray="4 6">
+                  <line x1="166" y1="44" x2="166" y2="372" />
+                  <line x1="406" y1="44" x2="406" y2="372" />
+                </g>
+              </svg>
 
-              <div className="lp-mac-window">
+              <div className="lp-mac-window lp-mac-dark">
                 <div className="lp-mac-bar">
                   <span className="lp-mac-dot" style={{ background: '#ff5f56' }} />
                   <span className="lp-mac-dot" style={{ background: '#ffbd2e' }} />
                   <span className="lp-mac-dot" style={{ background: '#27c93f' }} />
-                  <span className="lp-mac-title lp-mono">src/uart_tx.sv · Waveform Preview</span>
+                  <div className="ml-2 flex items-center gap-1 lp-mono" role="tablist" aria-label="RTL and Testbench files">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={rtlPreviewTab === 'rtl'}
+                      onClick={() => setRtlPreviewTab('rtl')}
+                      className={`lp-file-tab ${rtlPreviewTab === 'rtl' ? 'is-active' : ''}`}
+                    >
+                      <FileCode2 className="w-3 h-3" />
+                      <span>uart_tx.sv</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={rtlPreviewTab === 'tb'}
+                      onClick={() => setRtlPreviewTab('tb')}
+                      className={`lp-file-tab ${rtlPreviewTab === 'tb' ? 'is-active' : ''}`}
+                    >
+                      <Terminal className="w-3 h-3" />
+                      <span>uart_tx_tb.sv</span>
+                    </button>
+                  </div>
+                  <span className="ml-auto lp-pass-pill lp-mono">PASS · 0 ERR</span>
                 </div>
-                <div className="lp-mac-body space-y-3">
-                  <pre className="m-0 p-2.5 rounded-xl bg-[#18181b] text-[#e4e4e7] text-[10.5px] leading-relaxed lp-mono overflow-hidden">
-                    <span className="text-sky-400">module</span> <span className="text-emerald-400">uart_tx</span> #(parameter CLK_FREQ = 50_000_000) ({'\n'}
-                    {'  '}<span className="text-sky-400">input  logic</span>       clk, rst_n, tx_valid,{'\n'}
-                    {'  '}<span className="text-sky-400">input  logic</span> [7:0] tx_data,{'\n'}
-                    {'  '}<span className="text-sky-400">output logic</span>       tx_out, tx_busy{'\n'}
-                    );
-                  </pre>
 
-                  {/* 动态数字逻辑波形展示 + 示波器扫描游标线 */}
-                  <div className="rounded-xl bg-[#f7f7f5] border border-black/5 p-2.5">
-                    <div className="flex items-center justify-between text-[10.5px] text-[#575651] mb-1.5 lp-mono">
-                      <span className="flex items-center gap-1.5 font-semibold"><Activity className="w-3 h-3 text-emerald-600" />Simulation Waveform</span>
-                      <span className="text-emerald-700 font-semibold">115200 baud · PASS</span>
+                <div className="lp-mac-body space-y-2.5">
+                  {rtlPreviewTab === 'rtl' ? (
+                    <pre className="lp-code-pane lp-mono">
+                      <code>
+                        <span className="lp-ln">01</span><span className="text-sky-400">module</span> <span className="text-emerald-400">uart_tx</span> #(CLK_FREQ = <span className="text-amber-300">50_000_000</span>) ({'\n'}
+                        <span className="lp-ln">02</span>  <span className="text-sky-400">input  logic</span>       clk, rst_n, tx_valid,{'\n'}
+                        <span className="lp-ln">03</span>  <span className="text-sky-400">input  logic</span> [<span className="text-amber-300">7</span>:<span className="text-amber-300">0</span>] tx_data,{'\n'}
+                        <span className="lp-ln">04</span>  <span className="text-sky-400">output logic</span>       tx_out, tx_busy{'\n'}
+                        <span className="lp-ln">05</span>); <span className="text-slate-500">{'// Synthesizable SV-2017'}</span>
+                      </code>
+                    </pre>
+                  ) : (
+                    <pre className="lp-code-pane lp-mono">
+                      <code>
+                        <span className="lp-ln">01</span><span className="text-sky-400">initial begin</span> <span className="text-slate-500">{'// Self-Checking TB'}</span>{'\n'}
+                        <span className="lp-ln">02</span>  tx_data = <span className="text-amber-300">8&apos;hA5</span>; tx_valid = <span className="text-amber-300">1&apos;b1</span>;{'\n'}
+                        <span className="lp-ln">03</span>  @(<span className="text-sky-400">posedge</span> clk) <span className="text-sky-400">assert</span>(tx_busy == <span className="text-amber-300">1&apos;b1</span>);{'\n'}
+                        <span className="lp-ln">04</span>  <span className="text-emerald-400">$display</span>(<span className="text-amber-200">&quot;[PASS] UART Frame Verified&quot;</span>);{'\n'}
+                        <span className="lp-ln">05</span><span className="text-sky-400">end</span>
+                      </code>
+                    </pre>
+                  )}
+
+                  {/* 逻辑分析仪多通道数字波形（含真实总线菱形包 + 扫描游标） */}
+                  <div className="lp-wave-box">
+                    <div className="flex items-center justify-between text-[10.5px] text-slate-300 mb-1.5 lp-mono">
+                      <span className="flex items-center gap-1.5 font-semibold">
+                        <Activity className="w-3 h-3 text-emerald-400" />
+                        <span>Logic Analyzer</span>
+                      </span>
+                      <span className="text-emerald-400 font-semibold">115200 baud · 100% PASS</span>
                     </div>
-                    <svg viewBox="0 0 360 54" className="w-full h-[50px]" aria-hidden="true">
-                      <text x="2" y="13" fontSize="8.5" fill="#6e6d68" fontFamily="monospace">clk</text>
-                      <path className="lp-wave-path" d="M36 14 H52 V4 H68 V14 H84 V4 H100 V14 H116 V4 H132 V14 H148 V4 H164 V14 H180 V4 H196 V14 H212 V4 H228 V14 H244 V4 H260 V14 H276 V4 H292 V14 H308 V4 H324 V14 H348" fill="none" stroke="#007aff" strokeWidth="1.5" />
-                      <text x="2" y="31" fontSize="8.5" fill="#6e6d68" fontFamily="monospace">valid</text>
-                      <path className="lp-wave-path" d="M36 32 H76 V22 H124 V32 H348" fill="none" stroke="#059669" strokeWidth="1.6" />
-                      <text x="2" y="49" fontSize="8.5" fill="#6e6d68" fontFamily="monospace">tx</text>
-                      <path className="lp-wave-path" d="M36 40 H92 V50 H128 V40 H164 V50 H218 V40 H266 V50 H302 V40 H348" fill="none" stroke="#d97706" strokeWidth="1.6" />
-                      <line className="lp-wave-cursor" x1="38" y1="2" x2="38" y2="52" stroke="#007aff" strokeWidth="1.2" strokeDasharray="3 2" />
+                    <svg viewBox="0 0 368 74" className="w-full h-[68px]" aria-hidden="true">
+                      {/* 网格底线 */}
+                      <g stroke="rgba(148,163,184,0.12)" strokeWidth="0.7" strokeDasharray="2 3">
+                        <line x1="92" y1="2" x2="92" y2="72" />
+                        <line x1="176" y1="2" x2="176" y2="72" />
+                        <line x1="260" y1="2" x2="260" y2="72" />
+                      </g>
+                      {/* clk */}
+                      <text x="2" y="13" fontSize="8.5" fill="#94a3b8" fontFamily="JetBrains Mono, monospace">clk</text>
+                      <path className="lp-wave-path" d="M44 14 H58 V4 H72 V14 H86 V4 H100 V14 H114 V4 H128 V14 H142 V4 H156 V14 H170 V4 H184 V14 H198 V4 H212 V14 H226 V4 H240 V14 H254 V4 H268 V14 H282 V4 H296 V14 H310 V4 H324 V14 H358" fill="none" stroke="#38bdf8" strokeWidth="1.4" />
+                      {/* valid */}
+                      <text x="2" y="31" fontSize="8.5" fill="#94a3b8" fontFamily="JetBrains Mono, monospace">valid</text>
+                      <path className="lp-wave-path" d="M44 32 H80 V22 H122 V32 H224 V22 H260 V32 H358" fill="none" stroke="#34d399" strokeWidth="1.5" />
+                      {/* tx_data[7:0] 真实 EDA 总线六边形数据包 */}
+                      <text x="2" y="50" fontSize="8.5" fill="#94a3b8" fontFamily="JetBrains Mono, monospace">data</text>
+                      <path d="M44 47 H76 L82 41 H196 L202 47 L196 53 H82 L76 47 Z" fill="rgba(251,191,36,0.13)" stroke="#fbbf24" strokeWidth="1.2" />
+                      <text x="122" y="50" fontSize="8.5" fill="#fde68a" fontFamily="JetBrains Mono, monospace">8&apos;hA5</text>
+                      <path d="M202 47 L208 41 H322 L328 47 L322 53 H208 L202 47 Z" fill="rgba(56,189,248,0.13)" stroke="#38bdf8" strokeWidth="1.2" />
+                      <text x="248" y="50" fontSize="8.5" fill="#bae6fd" fontFamily="JetBrains Mono, monospace">8&apos;h3C</text>
+                      <line x1="328" y1="47" x2="358" y2="47" stroke="#64748b" strokeWidth="1.1" />
+                      {/* tx_out */}
+                      <text x="2" y="69" fontSize="8.5" fill="#94a3b8" fontFamily="JetBrains Mono, monospace">tx</text>
+                      <path className="lp-wave-path" d="M44 61 H94 V70 H126 V61 H158 V70 H198 V61 H238 V70 H276 V61 H358" fill="none" stroke="#a78bfa" strokeWidth="1.5" />
+                      {/* 示波器扫描游标线 */}
+                      <line className="lp-wave-cursor" x1="46" y1="2" x2="46" y2="72" stroke="#34d399" strokeWidth="1.3" strokeDasharray="3 2" />
                     </svg>
                   </div>
                 </div>
               </div>
-
-              <div className="lp-callout-float lp-callout-emerald lp-mono">PASS · 0 Errors</div>
             </div>
 
             <div className="lp-showcase-copy">
@@ -1271,9 +1433,119 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
         </div>
       </section>
 
-      {/* ── Section 3: Closing CTA Banner ── */}
+      {/* ── Section 3: Closing CTA Banner (含黑白反色光学 X-Ray 透视芯片底层架构) ── */}
       <section className="lp-section pt-4 pb-20">
-        <div className="lp-closing lp-reveal">
+        <div ref={closingRef} className="lp-closing lp-reveal">
+          {/* 仅在黑白反色光学透镜圆孔内显影的隐藏芯片版图 UI（纯白线条经 difference 混色自动反转为锐利纯黑蓝图） */}
+          <div className="lp-closing-xray" aria-hidden="true">
+            <svg viewBox="0 0 1120 320" preserveAspectRatio="xMidYMid slice" className="w-full h-full">
+              <defs>
+                <pattern id="lp-xray-grid" width="24" height="24" patternUnits="userSpaceOnUse">
+                  <path d="M 24 0 L 0 0 0 24" fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth="0.7" />
+                </pattern>
+              </defs>
+              <rect width="1120" height="320" fill="url(#lp-xray-grid)" />
+
+              {/* 四角光刻十字对准标记与晶圆坐标 */}
+              <g stroke="rgba(255,255,255,0.68)" strokeWidth="1.2">
+                <path d="M 28 32 H 48 M 38 22 V 42" />
+                <path d="M 1072 32 H 1092 M 1082 22 V 42" />
+                <path d="M 28 288 H 48 M 38 278 V 298" />
+                <path d="M 1072 288 H 1092 M 1082 278 V 298" />
+              </g>
+              <g fill="rgba(255,255,255,0.82)" fontFamily="JetBrains Mono, monospace" fontSize="10" fontWeight="600">
+                <text x="58" y="36">NEXUS_DIE // REV 2.6 · 3nm EUV</text>
+                <text x="876" y="36">PRE-RTL GATE · 0 FATAL</text>
+                <text x="58" y="292">4D_IR → STATIC_CHK → SV_2017 → SIM_PASS</text>
+                <text x="894" y="292">CLK 500MHz · AXI4-LITE</text>
+              </g>
+
+              {/* 左侧隐藏硅片封装宏模块：NEXUS_IR_CORE */}
+              <g transform="translate(54, 72)">
+                <rect x="0" y="0" width="224" height="174" rx="12" fill="none" stroke="#ffffff" strokeWidth="1.6" />
+                <rect x="10" y="10" width="204" height="154" rx="7" fill="none" stroke="rgba(255,255,255,0.45)" strokeWidth="1" strokeDasharray="4 3" />
+                {/* 芯片四边金属引脚 */}
+                {[28, 52, 76, 100, 124, 148, 172, 196].map(px => (
+                  <g key={px} stroke="#ffffff" strokeWidth="1.5">
+                    <line x1={px} y1="-10" x2={px} y2="0" />
+                    <line x1={px} y1="174" x2={px} y2="184" />
+                  </g>
+                ))}
+                {[34, 62, 90, 118, 146].map(py => (
+                  <g key={py} stroke="#ffffff" strokeWidth="1.5">
+                    <line x1="-10" y1={py} x2="0" y2={py} />
+                    <line x1="224" y1={py} x2="234" y2={py} />
+                  </g>
+                ))}
+                <text x="22" y="32" fill="#ffffff" fontFamily="JetBrains Mono, monospace" fontSize="11" fontWeight="700">IC_01 · 4D_IR_CORE</text>
+                {/* 内部寄存器切片与位宽矩阵 */}
+                <rect x="22" y="44" width="180" height="24" rx="4" fill="none" stroke="rgba(255,255,255,0.75)" strokeWidth="1.1" />
+                <text x="30" y="60" fill="rgba(255,255,255,0.9)" fontFamily="JetBrains Mono, monospace" fontSize="9.5">IFACE [31:0] · CLK / RST</text>
+                <rect x="22" y="76" width="180" height="24" rx="4" fill="none" stroke="rgba(255,255,255,0.75)" strokeWidth="1.1" />
+                <text x="30" y="92" fill="rgba(255,255,255,0.9)" fontFamily="JetBrains Mono, monospace" fontSize="9.5">FSM_STATE · 4 STATES</text>
+                <rect x="22" y="108" width="180" height="24" rx="4" fill="none" stroke="rgba(255,255,255,0.75)" strokeWidth="1.1" />
+                <text x="30" y="124" fill="rgba(255,255,255,0.9)" fontFamily="JetBrains Mono, monospace" fontSize="9.5">DATAFLOW · LATCH_FREE</text>
+                <text x="22" y="152" fill="rgba(255,255,255,0.72)" fontFamily="JetBrains Mono, monospace" fontSize="9">SYNC: OK · EXPORT: PNG/JSON</text>
+              </g>
+
+              {/* 中央隐藏晶圆微刻光刻环与总线分支（扫过标题与按钮正中时也能透视到芯片细节） */}
+              <g transform="translate(560, 160)" fill="none" stroke="rgba(255,255,255,0.34)">
+                <circle r="118" strokeWidth="1" strokeDasharray="16 10 4 10" />
+                <circle r="86" strokeWidth="0.9" strokeDasharray="3 7" />
+                <circle r="146" strokeWidth="0.8" stroke="rgba(255,255,255,0.22)" />
+                <line x1="-164" y1="0" x2="-126" y2="0" strokeWidth="1.2" stroke="rgba(255,255,255,0.55)" />
+                <line x1="126" y1="0" x2="164" y2="0" strokeWidth="1.2" stroke="rgba(255,255,255,0.55)" />
+                <line x1="0" y1="-132" x2="0" y2="-104" strokeWidth="1.1" stroke="rgba(255,255,255,0.45)" />
+                <line x1="0" y1="104" x2="0" y2="132" strokeWidth="1.1" stroke="rgba(255,255,255,0.45)" />
+              </g>
+
+              {/* 横贯中部的 45° 多通道芯片金属互连总线与过孔焊盘 */}
+              <g fill="none" stroke="rgba(255,255,255,0.58)" strokeWidth="1.25">
+                <path d="M 288 106 H 352 L 386 72 H 734 L 768 106 H 832" />
+                <path d="M 288 122 H 342 L 376 88 H 744 L 778 122 H 832" stroke="rgba(255,255,255,0.36)" />
+                <path d="M 288 214 H 352 L 386 248 H 734 L 768 214 H 832" />
+                <path d="M 288 198 H 342 L 376 232 H 744 L 778 198 H 832" stroke="rgba(255,255,255,0.36)" />
+              </g>
+              <g fill="#111112" stroke="#ffffff" strokeWidth="1.5">
+                <circle cx="352" cy="106" r="3.5" />
+                <circle cx="386" cy="72" r="3.5" />
+                <circle cx="734" cy="72" r="3.5" />
+                <circle cx="768" cy="106" r="3.5" />
+                <circle cx="352" cy="214" r="3.5" />
+                <circle cx="386" cy="248" r="3.5" />
+                <circle cx="734" cy="248" r="3.5" />
+                <circle cx="768" cy="214" r="3.5" />
+              </g>
+
+              {/* 右侧隐藏硅片封装宏模块：SV_SYNTH & WAVE_SIM */}
+              <g transform="translate(842, 72)">
+                <rect x="0" y="0" width="224" height="174" rx="12" fill="none" stroke="#ffffff" strokeWidth="1.6" />
+                <rect x="10" y="10" width="204" height="154" rx="7" fill="none" stroke="rgba(255,255,255,0.45)" strokeWidth="1" strokeDasharray="4 3" />
+                {[28, 52, 76, 100, 124, 148, 172, 196].map(px => (
+                  <g key={px} stroke="#ffffff" strokeWidth="1.5">
+                    <line x1={px} y1="-10" x2={px} y2="0" />
+                    <line x1={px} y1="174" x2={px} y2="184" />
+                  </g>
+                ))}
+                {[34, 62, 90, 118, 146].map(py => (
+                  <g key={py} stroke="#ffffff" strokeWidth="1.5">
+                    <line x1="-10" y1={py} x2="0" y2={py} />
+                    <line x1="224" y1={py} x2="234" y2={py} />
+                  </g>
+                ))}
+                <text x="22" y="32" fill="#ffffff" fontFamily="JetBrains Mono, monospace" fontSize="11" fontWeight="700">IC_02 · SV_SIM_LOOP</text>
+                {/* 内嵌逻辑分析仪数字波形 */}
+                <g fill="none" stroke="#ffffff" strokeWidth="1.35">
+                  <path d="M 22 64 H 38 V 48 H 54 V 64 H 70 V 48 H 86 V 64 H 102 V 48 H 118 V 64 H 134 V 48 H 150 V 64 H 166 V 48 H 182 V 64 H 200" />
+                  <path d="M 22 92 H 58 L 66 80 H 146 L 154 92 L 146 104 H 66 L 58 92 Z" strokeWidth="1.2" />
+                  <path d="M 22 126 H 78 V 114 H 138 V 126 H 200" stroke="rgba(255,255,255,0.78)" />
+                </g>
+                <text x="86" y="95" fill="#ffffff" fontFamily="JetBrains Mono, monospace" fontSize="9.5" fontWeight="700">8&apos;hA5 · OK</text>
+                <text x="22" y="152" fill="#ffffff" fontFamily="JetBrains Mono, monospace" fontSize="9.5" fontWeight="600">IVERILOG · PASS 100%</text>
+              </g>
+            </svg>
+          </div>
+
           <h2 className="text-2xl md:text-4xl font-semibold tracking-tight mb-3 relative z-10">{t.closingTitle}</h2>
           <p className="text-sm md:text-base text-white/70 max-w-xl mx-auto mb-8 leading-relaxed relative z-10">{t.closingDesc}</p>
           <div className="flex flex-wrap items-center justify-center gap-3.5 relative z-10">

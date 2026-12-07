@@ -41,7 +41,7 @@ const assert = require('node:assert/strict');
   await exerciseAssistant(); await assertFrame('assistant-closed');
   await page.getByTitle('展开 IR 面板',{exact:true}).click(); await assertFrame('empty-ir-open'); await page.getByTitle('折叠 IR 面板',{exact:true}).click(); await assertFrame('empty-ir-closed');
   const input=page.getByPlaceholder('描述硬件需求...'); await input.fill(('设计计数器与输入输出。\n').repeat(120)); await input.focus(); await input.evaluate(e=>e.scrollIntoView({block:'center'})); await assertFrame('long-input-focus'); await input.press('Enter'); await page.getByText(/IR 已生成/).waitFor();
-  await page.getByRole('button',{name:'导出 Hardware IR JSON'}).click(); await page.getByRole('button',{name:'继续后端默认保存'}).click(); await page.getByText(/已保存至/).waitFor();
+  await page.getByRole('button',{name:'导出 Hardware IR'}).click(); await page.getByRole('menuitem',{name:'导出 Hardware IR JSON'}).click(); await page.getByRole('button',{name:'继续后端默认保存'}).click(); await page.getByText(/已保存至/).waitFor();
   const check = async label => {
    await assertFrame(label);
    const metrics=await page.evaluate(()=>{const root=document.scrollingElement,conversation=document.querySelector('.workspace-conversation'),list=conversation.querySelector('.overflow-y-auto'),ir=document.querySelector('[data-ir-target="interface_def"]').parentElement,input=conversation.querySelector('textarea'),r=input.getBoundingClientRect();return {h:innerHeight,scrollHeight:root.scrollHeight,clientHeight:root.clientHeight,input:{top:r.top,bottom:r.bottom},listScroll:list.scrollHeight-list.clientHeight,irScroll:ir.scrollHeight-ir.clientHeight};});

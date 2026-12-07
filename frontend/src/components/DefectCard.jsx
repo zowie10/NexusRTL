@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import CopyButton from './CopyButton';
+import { formatDefectText } from '../data/defectFormat.js';
 import { workspaceCopy } from './workspaceCopy.js';
 import { useNexus } from '../context/NexusContext';
 import { AlertTriangle, XCircle, CheckCircle, ChevronDown, ChevronUp, ArrowRight } from 'lucide-react';
@@ -154,9 +155,9 @@ export default function DefectCard({ defect, onJump, manualState, onManualStart,
         <div className="px-4 pb-4 space-y-3">
           {/* 复制警告内容 */}
           <div className="flex justify-end">
-            <CopyButton lang={lang} getText={() => `[${severity}] ${defect.title}\n${defect.clarificationQuestion || ''}\n${defect.description}`}
-              className="text-xs px-2 py-1 rounded text-nexus-500 hover:text-nexus-300 hover:bg-nexus-800 transition-all"
-              title={labels.copyWarning} icon="emoji" iconClassName="w-3 h-3">{labels.copy}</CopyButton>
+            <CopyButton lang={lang} getText={() => formatDefectText(defect, lang, { repaired })}
+              className="text-xs inline-flex items-center gap-1 px-2 py-1 rounded text-nexus-500 hover:text-nexus-300 hover:bg-nexus-800 transition-all"
+              title={labels.copyWarning} icon="emoji" iconClassName="w-3 h-3" copiedLabel={copy('已复制', 'Copied')}>{labels.copy}</CopyButton>
           </div>
           {/* ===== 区域 1：AI 自动修复 ===== */}
           <div className="rounded-lg border border-accent-blue/20 bg-accent-blue/5 p-3">

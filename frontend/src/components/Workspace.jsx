@@ -1,6 +1,8 @@
 import { useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { useNexus } from '../context/NexusContext';
 import { frontendToBackendIR } from '../data/irConverter.js';
+import { exportIRLongImage } from '../data/exportIR.js';
+import { formatAllDefectsText } from '../data/defectFormat.js';
 import { resolveIRTarget } from '../data/irNavigation.js';
 import useIRNavigation from './useIRNavigation';
 import ProjectModal from './ProjectModal';
@@ -23,35 +25,35 @@ import AIChatPanel from './AIChatPanel';
 import './WorkspacePremium.css';
 import { workspaceCopy, workspaceMessageText, workspaceSaveText, localizeWorkspaceStatus, localizeSessionName } from './workspaceCopy.js';
 import { 
-  Sparkles, ArrowRight, ArrowUpRight, CheckCircle2, FileCode2, Trash2, Pin, PinOff,
+  Sparkles, ArrowRight, ArrowUpRight, CheckCircle2, FileCode2, FileJson, Image as ImageIcon, Trash2, Pin, PinOff,
   Moon, Sun, Plus, Folder, FolderOpen, FolderPlus, HardDrive, Mic, Send, Loader2, Cpu, Square, Play,
   PanelLeftClose, PanelLeft, PanelRightClose, PanelRight, Check, StopCircle, Pencil, RefreshCw, Bot, Download,
   Cable, Clock, ArrowLeftRight, Shield, StickyNote, AlertCircle, AlertTriangle, X, XCircle, Search, Settings, ChevronDown, ChevronRight, Info, Workflow, Zap, MoreVertical, Copy
 } from 'lucide-react';
 
 const promptPool = [
-  ['设计一个带使能和暂停功能的计数器模块', 'Design a counter module with enable and pause controls'],
-  ['帮我写一个8位加法器', 'Write an 8-bit adder'],
-  ['设计一个FSM状态机控制器', 'Design an FSM controller'],
-  ['设计一个异步FIFO，深度16，宽度8位', 'Design an async FIFO, depth 16, width 8'],
-  ['实现一个UART发送模块，波特率115200', 'Implement a UART TX module at 115200 baud'],
-  ['设计一个SPI主控制器，支持Mode 0', 'Design an SPI master controller, Mode 0'],
-  ['实现一个PWM发生器，占空比可调', 'Implement a PWM generator with adjustable duty cycle'],
-  ['设计一个CRC-16校验模块', 'Design a CRC-16 checksum module'],
-  ['实现一个4级流水线乘法器', 'Implement a 4-stage pipelined multiplier'],
-  ['设计一个按键消抖模块，20ms延时', 'Design a button debounce module, 20ms delay'],
-  ['实现一个频率分频器，100MHz到1Hz', 'Implement a frequency divider, 100MHz to 1Hz'],
-  ['设计一个LED流水灯控制器，8位输出', 'Design an LED chaser controller, 8-bit output'],
-  ['实现一个握手协议的FIFO读写控制器', 'Implement a handshake-based FIFO read/write controller'],
-  ['设计一个简单的总线仲裁器，4主机轮询', 'Design a simple bus arbiter, 4-master round-robin'],
-  ['实现一个数字时钟，带时分秒显示', 'Implement a digital clock with HH:MM:SS display'],
-  ['设计一个温度传感器读取模块，I2C接口', 'Design a temperature sensor reader, I2C interface'],
-  ['实现一个看门狗定时器，可配置超时', 'Implement a watchdog timer with configurable timeout'],
-  ['设计一个数据校验和模块，累加求和', 'Design a data checksum module, additive sum'],
+  { zh: '设计一个带使能和暂停功能的计数器模块', en: 'Design a counter module with enable and pause controls', tag: '时序逻辑', tagEn: 'TIMING', spec: 'EN / PAUSE', tone: 'blue' },
+  { zh: '帮我写一个8位加法器', en: 'Write an 8-bit adder', tag: '算术运算', tagEn: 'ARITH', spec: '8-BIT + CARRY', tone: 'rose' },
+  { zh: '设计一个FSM状态机控制器', en: 'Design an FSM controller', tag: '状态控制', tagEn: 'CONTROL', spec: 'MOORE / MEALY', tone: 'violet' },
+  { zh: '设计一个异步FIFO，深度16，宽度8位', en: 'Design an async FIFO, depth 16, width 8', tag: '数据通路', tagEn: 'DATAPATH', spec: 'CDC · 16×8', tone: 'amber' },
+  { zh: '实现一个UART发送模块，波特率115200', en: 'Implement a UART TX module at 115200 baud', tag: '通信协议', tagEn: 'PROTOCOL', spec: '115200 BAUD', tone: 'emerald' },
+  { zh: '设计一个SPI主控制器，支持Mode 0', en: 'Design an SPI master controller, Mode 0', tag: '通信协议', tagEn: 'PROTOCOL', spec: 'SPI MODE 0', tone: 'emerald' },
+  { zh: '实现一个PWM发生器，占空比可调', en: 'Implement a PWM generator with adjustable duty cycle', tag: '时序逻辑', tagEn: 'TIMING', spec: 'DUTY CTRL', tone: 'blue' },
+  { zh: '设计一个CRC-16校验模块', en: 'Design a CRC-16 checksum module', tag: '算术校验', tagEn: 'ARITH', spec: 'CRC-16', tone: 'rose' },
+  { zh: '实现一个4级流水线乘法器', en: 'Implement a 4-stage pipelined multiplier', tag: '数据通路', tagEn: 'DATAPATH', spec: '4-STAGE PIPE', tone: 'amber' },
+  { zh: '设计一个按键消抖模块，20ms延时', en: 'Design a button debounce module, 20ms delay', tag: '状态控制', tagEn: 'CONTROL', spec: '20ms FILTER', tone: 'violet' },
+  { zh: '实现一个频率分频器，100MHz到1Hz', en: 'Implement a frequency divider, 100MHz to 1Hz', tag: '时序逻辑', tagEn: 'TIMING', spec: '100MHz → 1Hz', tone: 'blue' },
+  { zh: '设计一个LED流水灯控制器，8位输出', en: 'Design an LED chaser controller, 8-bit output', tag: '状态控制', tagEn: 'CONTROL', spec: '8-BIT SHIFT', tone: 'violet' },
+  { zh: '实现一个握手协议的FIFO读写控制器', en: 'Implement a handshake-based FIFO read/write controller', tag: '数据通路', tagEn: 'DATAPATH', spec: 'VALID / READY', tone: 'amber' },
+  { zh: '设计一个简单的总线仲裁器，4主机轮询', en: 'Design a simple bus arbiter, 4-master round-robin', tag: '数据通路', tagEn: 'DATAPATH', spec: '4-MASTER RR', tone: 'amber' },
+  { zh: '实现一个数字时钟，带时分秒显示', en: 'Implement a digital clock with HH:MM:SS display', tag: '时序逻辑', tagEn: 'TIMING', spec: 'HH:MM:SS', tone: 'blue' },
+  { zh: '设计一个温度传感器读取模块，I2C接口', en: 'Design a temperature sensor reader, I2C interface', tag: '通信协议', tagEn: 'PROTOCOL', spec: 'I2C MASTER', tone: 'emerald' },
+  { zh: '实现一个看门狗定时器，可配置超时', en: 'Implement a watchdog timer with configurable timeout', tag: '状态控制', tagEn: 'CONTROL', spec: 'WDT TIMEOUT', tone: 'violet' },
+  { zh: '设计一个数据校验和模块，累加求和', en: 'Design a data checksum module, additive sum', tag: '算术校验', tagEn: 'ARITH', spec: 'ACCUM SUM', tone: 'rose' },
 ];
 const pickRandomChips = (count = 3) => {
   const shuffled = [...promptPool].sort(() => Math.random() - 0.5);
-  return shuffled.slice(0, count).map(([zh, en]) => [zh, en]);
+  return shuffled.slice(0, count);
 };
 
 const stages = [['NL Spec', 'NL Spec'], ['IR 建模', 'IR Modeling'], ['静态检查', 'Static Check'], ['RTL 生成', 'RTL Generation']].map((label, index) => ({ id: index + 1, label }));
@@ -147,6 +149,8 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
   const [editingMsg, setEditingMsg] = useState(null);
   const [manualCards, setManualCards] = useState({});
   const [showIRPanel, setShowIRPanel] = useState(false);
+  const [irExportMenuOpen, setIrExportMenuOpen] = useState(false);
+  const [irImageExporting, setIrImageExporting] = useState(false);
   const irPanelRef = useRef(null);
   const navigateIR = useIRNavigation(irPanelRef);
   const [chatOpen, setChatOpen] = useState(false);
@@ -160,6 +164,7 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
     setImporting(false); setImportNotice(null); setManualCards(state.workspaceUI?.manualCards || {}); setEditingMsg(null);
     setShowIRPanel(Boolean(state.interfaceDefs?.length)); setChatOpen(false);
     setSaveResults({}); setExportIntent(null); setExportChoice(false); setExportError('');
+    setIrExportMenuOpen(false); setIrImageExporting(false);
     setProjectNotice(''); setProjectError('');
   }, [sessionId]);
   const timelineLatestMsg = state.messages.filter(m => m.kind).at(-1);
@@ -431,11 +436,57 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [folderMenuKey]);
+  useEffect(() => {
+    if (!irExportMenuOpen) return undefined;
+    const onPointerDown = event => {
+      if (!event.target.closest?.('.ws-ir-export-wrap')) setIrExportMenuOpen(false);
+    };
+    const onKeyDown = event => {
+      if (event.key === 'Escape') setIrExportMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [irExportMenuOpen]);
   const handleHome = async () => {
     onHome?.();
   };
   const toggleProjectPin = record => { void updateSessions(sessions.map(row => row.sessionId === record.sessionId ? { ...row, pinned: !row.pinned } : row)); };
-  const exportIR = () => requestExport({ ir: frontendToBackendIR(state) });
+  const exportIR = () => {
+    setIrExportMenuOpen(false);
+    requestExport({ ir: frontendToBackendIR(state) });
+  };
+  const exportIRImage = async () => {
+    if (!hasIR || irImageExporting) return;
+    setIrExportMenuOpen(false);
+    setExportError('');
+    setIrImageExporting(true);
+    setSaveResults(previous => ({
+      ...previous,
+      export: { status: 'pending', kind: 'ir-image', text: copy('正在生成 IR 长图片…', 'Rendering IR long image…') },
+    }));
+    try {
+      const { filename } = await exportIRLongImage(state, { lang, dark: isDark });
+      if (mounted.current && isSessionCurrent()) {
+        setSaveResults(previous => ({
+          ...previous,
+          export: { status: 'success', kind: 'ir-image', text: copy(`已导出长图片：${filename}`, `Exported long image: ${filename}`) },
+        }));
+      }
+    } catch (error) {
+      if (mounted.current && isSessionCurrent()) {
+        setSaveResults(previous => ({
+          ...previous,
+          export: { status: 'error', kind: 'ir-image', text: copy(`长图片导出失败：${error.message}`, `Long image export failed: ${error.message}`) },
+        }));
+      }
+    } finally {
+      if (mounted.current) setIrImageExporting(false);
+    }
+  };
   const startTemporary = () => switchSession(newSession());
   const chooseExportFolder = async () => {
     try {
@@ -777,17 +828,32 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                     const latestCheck = msg.kind === 'check' && msg.id === state.checkEventId && !state.rtlCode;
                     const historical = !current || (msg.id !== timelineLatest && !activeCheck);
                     const retry = current && !isProcessing && !state.simRunning ? msg.kind === 'tb' ? generateTB : msg.kind === 'rtl' ? (msg.direct ? () => generateDirectRTL(state.nlInput || state.messages.find(m => m.role === 'user')?.content || '') : !state.generateLocked ? requestGenerateRTL : null) : msg.kind === 'check' ? runStaticCheck : msg.operation === 'ir' ? () => submitNL(msg.requestText) : msg.operation === 'fix' ? autoFixIR : null : null;
+                    const checkDefects = msg.kind === 'check' && msg.status === 'complete'
+                      ? (latestCheck ? (state.defects || []) : (msg.defects || []))
+                      : [];
+                    const checkIdx = checkDefects.length ? state.messages.findIndex(m => m.id === msg.id) : -1;
+                    const repairedIds = new Set(
+                      checkIdx >= 0
+                        ? state.messages.slice(checkIdx + 1)
+                          .filter(m => m.kind === 'fix' && m.report?.defectId && !m.report?.undone)
+                          .map(m => m.report.defectId)
+                        : []
+                    );
+                    const checkHeadingAction = checkDefects.length > 0 ? (
+                      <CopyButton
+                        lang={lang}
+                        getText={() => formatAllDefectsText(checkDefects, { lang, summary: txt, repairedIds })}
+                        className="ws-copy-all-defects-btn"
+                        iconClassName="w-3.5 h-3.5"
+                        title={copy(`一键复制全部 ${checkDefects.length} 条警告与错误信息`, `Copy all ${checkDefects.length} errors and warnings`)}
+                        copiedLabel={copy('已复制全部', 'Copied all')}
+                      >
+                        <span>{copy('复制全部', 'Copy all')}</span>
+                      </CopyButton>
+                    ) : null;
                     const body = <>
                       {msg.kind === 'check' && msg.status === 'complete' && (() => {
                         const cards = latestCheck ? (state.defects || []) : [];
-                        const checkIdx = state.messages.findIndex(m => m.id === msg.id);
-                        const repairedIds = new Set(
-                          checkIdx >= 0
-                            ? state.messages.slice(checkIdx + 1)
-                              .filter(m => m.kind === 'fix' && m.report?.defectId && !m.report?.undone)
-                              .map(m => m.report.defectId)
-                            : []
-                        );
                         return <>{cards.map(d => { const key = `${sessionId}-${msg.id}-${d.id}`; return <DefectCard lang={lang} key={key} defect={d} historical={!latestCheck} repaired={repairedIds.has(d.id)} manualState={manualCards[key]} onManualStart={() => { setManualCards(previous => ({ ...previous, [key]: previous[key] || 'editing' })); setWorkspaceUI({ manualCards: { ...manualCards, [key]: manualCards[key] || 'editing' } }); }} onManualDone={() => { setManualCards(previous => ({ ...previous, [key]: 'done' })); setWorkspaceUI({ manualCards: { ...manualCards, [key]: 'done' } }); }} onJump={()=>{setShowIRPanel(true);navigateIR(resolveIRTarget(d.relatedField,state));}}/>; })}{!latestCheck && !cards.length && !!msg.defects?.length && <details><summary className="text-xs text-slate-500 cursor-pointer">{copy(`历史检查 · ${msg.defects.length} 项`, `Past check · ${msg.defects.length} ${msg.defects.length === 1 ? 'issue' : 'issues'}`)}</summary><ul className="text-xs text-slate-500 mt-2">{msg.defects.map(d=><li key={d.id}>{d.type === 'fatal' ? copy('致命', 'Fatal') : copy('警告', 'Warning')} · {d.title}</li>)}</ul></details>}</>;
                       })()}
                       {msg.code && (
@@ -808,7 +874,7 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                         </details>
                       )}</>;
                     const save = saveResults[msg.id] || msg.saveResult;
-                    return <div key={msg.id} data-message-id={msg.id}><WorkflowMessage lang={lang} kind={msg.kind} status={msg.status} text={txt} failedCheck={msg.kind === 'check' && msg.status === 'complete' && !msg.passed} warningCheck={msg.warning || (msg.kind === 'check' && msg.status === 'complete' && msg.passed && msg.defects?.some(d => d.type === 'warning'))} onRetry={retry} busy={isProcessing || state.simRunning}>{body}{save && <div role={save.status === 'error' ? 'alert' : 'status'} className={`ws-save-badge ${save.status === 'error' ? 'is-error' : save.status === 'success' ? 'is-success' : ''}`}><p>{save.status === 'success' ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : save.status === 'error' ? <AlertCircle className="w-3.5 h-3.5 shrink-0" /> : <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />}<span>{workspaceSaveText(save, lang)}</span></p>{save.status === 'error' && <div className="ws-save-badge-actions"><button type="button" onClick={() => void persist(msg.id, save.destination, save.bundle, true)}>{copy('重新授权并重试保存', 'Authorize again and retry')}</button><button type="button" onClick={() => { setExportIntent(save.bundle); setExportChoice(true); }}>{copy('选择文件夹 / 后端默认保存', 'Choose folder or backend default')}</button></div>}</div>}</WorkflowMessage></div>;
+                    return <div key={msg.id} data-message-id={msg.id}><WorkflowMessage lang={lang} kind={msg.kind} status={msg.status} text={txt} headingAction={checkHeadingAction} failedCheck={msg.kind === 'check' && msg.status === 'complete' && !msg.passed} warningCheck={msg.warning || (msg.kind === 'check' && msg.status === 'complete' && msg.passed && msg.defects?.some(d => d.type === 'warning'))} onRetry={retry} busy={isProcessing || state.simRunning}>{body}{save && <div role={save.status === 'error' ? 'alert' : 'status'} className={`ws-save-badge ${save.status === 'error' ? 'is-error' : save.status === 'success' ? 'is-success' : ''}`}><p>{save.status === 'success' ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : save.status === 'error' ? <AlertCircle className="w-3.5 h-3.5 shrink-0" /> : <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />}<span>{workspaceSaveText(save, lang)}</span></p>{save.status === 'error' && <div className="ws-save-badge-actions"><button type="button" onClick={() => void persist(msg.id, save.destination, save.bundle, true)}>{copy('重新授权并重试保存', 'Authorize again and retry')}</button><button type="button" onClick={() => { setExportIntent(save.bundle); setExportChoice(true); }}>{copy('选择文件夹 / 后端默认保存', 'Choose folder or backend default')}</button></div>}</div>}</WorkflowMessage></div>;
                   }
                   return(<div key={msg.id || i} data-message-id={msg.id}>
                   <div className={`flex ${msg.role==='user'?'justify-end':'justify-start'} group`}>
@@ -857,12 +923,27 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                   </>
                 )}
               </div>:<div className="flex flex-col items-center w-full">
-                <div className="mb-8 text-center">
-                  <div className="ws-hero-emblem">
-                    <Cpu className="w-6 h-6 text-blue-600 dark:text-sky-400" strokeWidth={1.85} />
+                <div className="mb-7 text-center ws-hero-header">
+                  <div className="ws-hero-emblem" aria-hidden="true">
+                    <span className="ws-emblem-pins is-top" />
+                    <span className="ws-emblem-pins is-bottom" />
+                    <span className="ws-emblem-pins is-left" />
+                    <span className="ws-emblem-pins is-right" />
+                    <Cpu className="w-[22px] h-[22px] ws-emblem-icon" strokeWidth={1.75} />
+                  </div>
+                  <div className="ws-hero-eyebrow">
+                    <span className="ws-hero-eyebrow-dot" aria-hidden="true" />
+                    <span>NEXUSRTL STUDIO · 4D HARDWARE IR</span>
                   </div>
                   <h2 className="ws-hero-title">{t.welcomeTitle}</h2>
-                  <p className="ws-hero-subtitle max-w-md mx-auto">{t.describe}</p>
+                  <p className="ws-hero-subtitle max-w-lg mx-auto">{t.describe}</p>
+                  <div className="ws-hero-pillars" aria-hidden="true">
+                    <span>{copy('四维 IR 建模', '4D IR Modeling')}</span>
+                    <span className="ws-hero-pillar-sep" />
+                    <span>{copy('静态门控自愈', 'Pre-RTL Gate')}</span>
+                    <span className="ws-hero-pillar-sep" />
+                    <span>{copy('SV / Testbench 闭环', 'SV & TB Loop')}</span>
+                  </div>
                 </div>
                 {/* 输入框 - 居中显示 */}
                 <div className="w-full max-w-2xl ws-welcome-composer-wrap">
@@ -899,25 +980,44 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                       </div>
                     </div>
                   </div>
-                  {/* 示例标签 - 保留占位高度防止输入时输入框上下跳动 */}
-                  <div className={`mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 workspace-chips-area transition-opacity duration-200 ${(hasIR || input.trim()) ? 'opacity-0 pointer-events-none select-none' : 'opacity-100'}`}
+                  {/* 快速硬件设计蓝图 — 领域分类 + 一键换一批 */}
+                  <div className={`mt-5 workspace-chips-area transition-opacity duration-200 ${(hasIR || input.trim()) ? 'opacity-0 pointer-events-none select-none' : 'opacity-100'}`}
                     aria-hidden={Boolean(hasIR || input.trim())} inert={Boolean(hasIR || input.trim()) || undefined}>
-                    {randomChips.map((label,origIdx)=>({c: copy(...label),origIdx})).filter(({origIdx}) => !hiddenChips.includes(origIdx)).map(({c,origIdx}, visibleIdx)=>(
-                      <div key={origIdx} role="button" tabIndex={0} style={{ '--stagger-index': visibleIdx }}
+                    <div className="ws-blueprints-bar">
+                      <span className="ws-blueprints-heading">{copy('快速设计蓝图', 'Quick Blueprints')}</span>
+                      <button
+                        type="button"
+                        className="ws-blueprints-shuffle"
+                        onClick={() => { setRandomChips(pickRandomChips(3)); setHiddenChips([]); }}
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>{copy('换一批', 'Shuffle')}</span>
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {randomChips.map((item,origIdx)=>({ item, c: copy(item.zh, item.en), origIdx })).filter(({origIdx}) => !hiddenChips.includes(origIdx)).map(({ item, c, origIdx }, visibleIdx)=>(
+                      <div key={`${item.spec}-${origIdx}`} role="button" tabIndex={0} style={{ '--stagger-index': visibleIdx }}
                         onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setInput(c); taRef.current?.focus(); } }}
-                        className="ws-prompt-card group"
+                        className={`ws-prompt-card is-tone-${item.tone} group`}
                         onClick={()=>{setInput(c); taRef.current?.focus();}}>
-                        <span className="text-[12.5px] leading-relaxed font-medium text-slate-700 dark:text-slate-200 group-hover:text-slate-950 dark:group-hover:text-white pr-4 transition-colors">{c}</span>
-                        <div className="flex items-center justify-between">
-                          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
-                            <span className="w-1.5 h-1.5 rounded-full bg-blue-500/60 group-hover:bg-blue-500 transition-colors" />
-                            RTL
+                        <div className="flex items-center justify-between gap-2 pr-4">
+                          <span className={`ws-prompt-cat is-tone-${item.tone}`}>
+                            <span className="ws-prompt-cat-dot" />
+                            <span>{copy(item.tag, item.tagEn)}</span>
+                          </span>
+                          <span className="ws-prompt-spec">{item.spec}</span>
+                        </div>
+                        <span className="text-[12.5px] leading-[1.6] font-medium text-slate-700 dark:text-slate-200 group-hover:text-slate-950 dark:group-hover:text-white transition-colors">{c}</span>
+                        <div className="flex items-center justify-between pt-1 border-t border-slate-200/60 dark:border-white/[0.06]">
+                          <span className="text-[10.5px] font-medium text-slate-400 dark:text-slate-500 group-hover:text-slate-600 dark:group-hover:text-slate-300 transition-colors">
+                            {copy('载入设计规格', 'Load spec')}
                           </span>
                           <span className="ws-prompt-arrow"><ArrowUpRight className="w-3.5 h-3.5" /></span>
                         </div>
-                        <button type="button" onClick={(e)=>{e.stopPropagation();setHiddenChips(p=>[...p,origIdx]);}} className="absolute top-2 right-2 p-1 rounded-full text-slate-300 hover:text-slate-600 hover:bg-slate-100/90 dark:hover:bg-slate-700 dark:hover:text-slate-200 opacity-0 group-hover:opacity-100 transition-opacity" title={t.close} aria-label={t.close}>✕</button>
+                        <button type="button" onClick={(e)=>{e.stopPropagation();setHiddenChips(p=>[...p,origIdx]);}} className="absolute top-2.5 right-2 p-1 rounded-full text-slate-300 hover:text-slate-600 hover:bg-slate-100/90 dark:hover:bg-slate-700 dark:hover:text-slate-200 opacity-0 group-hover:opacity-100 transition-opacity" title={t.close} aria-label={t.close}>✕</button>
                       </div>
                     ))}
+                    </div>
                   </div>
                 </div>
               </div>}
@@ -997,7 +1097,50 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
               </div>
               <div className="flex items-center gap-1">
                 <CopyButton lang={lang} getText={()=>JSON.stringify(frontendToBackendIR(state),null,2)} className="ws-ir-action-btn" title={copy('复制 Hardware IR', 'Copy Hardware IR')} iconClassName="w-3.5 h-3.5"><span>{t.copy}</span></CopyButton>
-                <button type="button" onClick={exportIR} disabled={!hasIR} className="ws-ir-action-btn" aria-label={copy('导出 Hardware IR JSON', 'Export Hardware IR JSON')}><Download size={13}/><span>{copy('导出', 'Export')}</span></button>
+                <div className="ws-ir-export-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setIrExportMenuOpen(open => !open)}
+                    disabled={!hasIR || irImageExporting}
+                    className={`ws-ir-action-btn ${irExportMenuOpen ? 'is-open' : ''}`}
+                    aria-haspopup="menu"
+                    aria-expanded={irExportMenuOpen}
+                    aria-label={copy('导出 Hardware IR', 'Export Hardware IR')}
+                  >
+                    {irImageExporting ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+                    <span>{copy('导出', 'Export')}</span>
+                    <ChevronDown size={12} className={`ws-ir-export-caret ${irExportMenuOpen ? 'is-open' : ''}`} />
+                  </button>
+                  {irExportMenuOpen && hasIR && (
+                    <div className="ws-ir-export-menu" role="menu" aria-label={copy('选择导出格式', 'Choose export format')}>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="ws-ir-export-item"
+                        onClick={() => void exportIRImage()}
+                      >
+                        <span className="ws-ir-export-item-icon is-image"><ImageIcon size={15} /></span>
+                        <span className="ws-ir-export-item-copy">
+                          <strong>{copy('导出长图片 (PNG)', 'Export Long Image (PNG)')}</strong>
+                          <small>{copy('高清完整规格长图，无截断', 'Full 2× datasheet PNG, no clipping')}</small>
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="ws-ir-export-item"
+                        onClick={exportIR}
+                        aria-label={copy('导出 Hardware IR JSON', 'Export Hardware IR JSON')}
+                      >
+                        <span className="ws-ir-export-item-icon is-json"><FileJson size={15} /></span>
+                        <span className="ws-ir-export-item-copy">
+                          <strong>{copy('导出 JSON (.ir.json)', 'Export JSON (.ir.json)')}</strong>
+                          <small>{copy('保存结构化 IR 数据文件', 'Save structured IR JSON file')}</small>
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
             <div ref={irPanelRef} className="flex-1 overflow-y-auto p-3 space-y-2.5">
@@ -1062,13 +1205,16 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                 : <Loader2 size={15} className="animate-spin" />}
           </span>
           <span className="ws-export-toast-text">{workspaceSaveText(saveResults.export, lang)}</span>
-          {saveResults.export.status === 'error' && (
+          {saveResults.export.status === 'error' && (saveResults.export.kind === 'ir-image' || saveResults.export.bundle) && (
             <button
               type="button"
               className="ws-export-toast-retry"
-              onClick={() => void persist('export', saveResults.export.destination, saveResults.export.bundle, true)}
+              onClick={() => {
+                if (saveResults.export.kind === 'ir-image') void exportIRImage();
+                else void persist('export', saveResults.export.destination, saveResults.export.bundle, true);
+              }}
             >
-              {copy('重试保存', 'Retry save')}
+              {saveResults.export.kind === 'ir-image' ? copy('重试导出', 'Retry export') : copy('重试保存', 'Retry save')}
             </button>
           )}
           <button

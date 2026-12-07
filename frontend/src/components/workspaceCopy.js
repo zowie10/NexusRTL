@@ -134,7 +134,7 @@ export function localizeSessionName(name, lang) {
 
 export function workspaceSaveText(save, lang) {
   const t = workspaceCopy(lang);
-  if (save.status === 'pending') return t('正在保存设计…', 'Saving the design…');
+  if (save.status === 'pending') return save.text ? localizeWorkspaceStatus(save.text, lang) : t('正在保存设计…', 'Saving the design…');
   if (save.path != null) return t(`已保存至 ${save.path}`, `Saved to ${save.path}`);
   if (save.error != null) return t(
     `保存失败：${save.error} ${save.destination?.project ? '可能已写入部分文件，可重试续存。' : ''}代码仍可复制。`,
