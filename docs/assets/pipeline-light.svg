@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 330" width="1120" height="330" fill="none">
+  <defs>
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5" stroke="#5F6368" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5" stroke="#1A73E8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5" stroke="#188038" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5" stroke="#E37400" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    </marker>
+    <filter id="card-shadow" x="-4%" y="-6%" width="108%" height="118%">
+      <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+  </defs>
+
+  <!-- Canvas background -->
+  <rect x="0" y="0" width="1120" height="330" rx="16" fill="#F8F9FA" stroke="#E8EAED" stroke-width="1"/>
+
+  <!-- Subtle top header bar -->
+  <text x="32" y="34" font-family="'Google Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" font-weight="600" letter-spacing="1.2" fill="#5F6368">NEXUSRTL COMPILATION &amp; VERIFICATION PIPELINE</text>
+  <line x1="32" y1="48" x2="1088" y2="48" stroke="#E8EAED" stroke-width="1"/>
+
+  <!-- Stage 1: NL Spec -->
+  <g filter="url(#card-shadow)">
+    <rect x="32" y="82" width="168" height="122" rx="12" fill="#FFFFFF" stroke="#DADCE0" stroke-width="1.2"/>
+  </g>
+  <rect x="48" y="98" width="56" height="20" rx="10" fill="#F1F3F4"/>
+  <text x="76" y="112" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10" font-weight="600" fill="#5F6368">STAGE 1</text>
+  <text x="48" y="142" font-family="'Google Sans', 'Inter', -apple-system, sans-serif" font-size="15" font-weight="600" fill="#202124">NL Specification</text>
+  <text x="48" y="163" font-family="'Inter', -apple-system, sans-serif" font-size="11.5" fill="#5F6368">Natural language or</text>
+  <text x="48" y="179" font-family="'Inter', -apple-system, sans-serif" font-size="11.5" fill="#5F6368">TXT hardware spec</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="200" y1="143" x2="236" y2="143" stroke="#5F6368" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
+
+  <!-- Stage 2: 4D Hardware IR (Highlighted Core) -->
+  <g filter="url(#card-shadow)">
+    <rect x="242" y="74" width="218" height="138" rx="12" fill="#FFFFFF" stroke="#1A73E8" stroke-width="1.6"/>
+  </g>
+  <rect x="258" y="90" width="90" height="20" rx="10" fill="#E8F0FE"/>
+  <text x="303" y="104" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10" font-weight="600" fill="#1A73E8">CORE CONTRACT</text>
+  <text x="258" y="132" font-family="'Google Sans', 'Inter', -apple-system, sans-serif" font-size="15.5" font-weight="600" fill="#202124">4D Hardware IR</text>
+  <!-- 4 micro pills inside IR card -->
+  <rect x="258" y="146" width="88" height="22" rx="6" fill="#F8F9FA" stroke="#E8EAED" stroke-width="1"/>
+  <text x="302" y="160" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10" fill="#3C4043">Interface</text>
+  <rect x="354" y="146" width="90" height="22" rx="6" fill="#F8F9FA" stroke="#E8EAED" stroke-width="1"/>
+  <text x="399" y="160" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10" fill="#3C4043">Timing &amp; FSM</text>
+  <rect x="258" y="174" width="88" height="22" rx="6" fill="#F8F9FA" stroke="#E8EAED" stroke-width="1"/>
+  <text x="302" y="188" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10" fill="#3C4043">Data Flow</text>
+  <rect x="354" y="174" width="90" height="22" rx="6" fill="#F8F9FA" stroke="#E8EAED" stroke-width="1"/>
+  <text x="399" y="188" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10" fill="#3C4043">Constraints</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="460" y1="143" x2="496" y2="143" stroke="#1A73E8" stroke-width="1.5" marker-end="url(#arrow-blue)"/>
+
+  <!-- Stage 3: StaticChecker Gate -->
+  <g filter="url(#card-shadow)">
+    <rect x="502" y="74" width="194" height="138" rx="12" fill="#FFFFFF" stroke="#188038" stroke-width="1.5"/>
+  </g>
+  <rect x="518" y="90" width="86" height="20" rx="10" fill="#E6F4EA"/>
+  <text x="561" y="104" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10" font-weight="600" fill="#137333">ZERO-TOKEN</text>
+  <text x="518" y="132" font-family="'Google Sans', 'Inter', -apple-system, sans-serif" font-size="15.5" font-weight="600" fill="#202124">StaticChecker</text>
+  <text x="518" y="153" font-family="'Inter', -apple-system, sans-serif" font-size="11.5" fill="#5F6368">· Variable closure</text>
+  <text x="518" y="170" font-family="'Inter', -apple-system, sans-serif" font-size="11.5" fill="#5F6368">· BFS FSM reachability</text>
+  <text x="518" y="187" font-family="'Inter', -apple-system, sans-serif" font-size="11.5" fill="#5F6368">· CDC, reset &amp; width</text>
+
+  <!-- Arrow 3 -> 4 (0 Fatal) -->
+  <line x1="696" y1="143" x2="748" y2="143" stroke="#188038" stroke-width="1.5" marker-end="url(#arrow-green)"/>
+  <rect x="702" y="119" width="46" height="17" rx="8" fill="#E6F4EA"/>
+  <text x="725" y="131" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="9.5" font-weight="600" fill="#137333">0 Fatal</text>
+
+  <!-- Stage 4: RTL Generation -->
+  <g filter="url(#card-shadow)">
+    <rect x="754" y="82" width="152" height="122" rx="12" fill="#FFFFFF" stroke="#DADCE0" stroke-width="1.2"/>
+  </g>
+  <rect x="770" y="98" width="56" height="20" rx="10" fill="#F1F3F4"/>
+  <text x="798" y="112" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10" font-weight="600" fill="#5F6368">STAGE 4</text>
+  <text x="770" y="142" font-family="'Google Sans', 'Inter', -apple-system, sans-serif" font-size="15" font-weight="600" fill="#202124">RTL Synthesis</text>
+  <text x="770" y="163" font-family="'JetBrains Mono', Consolas, monospace" font-size="11" fill="#5F6368">Verilog-2001</text>
+  <text x="770" y="179" font-family="'JetBrains Mono', Consolas, monospace" font-size="11" fill="#5F6368">SystemVerilog</text>
+
+  <!-- Arrow 4 -> 5 -->
+  <line x1="906" y1="143" x2="938" y2="143" stroke="#5F6368" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
+
+  <!-- Stage 5: Simulation -->
+  <g filter="url(#card-shadow)">
+    <rect x="944" y="82" width="144" height="122" rx="12" fill="#FFFFFF" stroke="#DADCE0" stroke-width="1.2"/>
+  </g>
+  <rect x="960" y="98" width="56" height="20" rx="10" fill="#F1F3F4"/>
+  <text x="988" y="112" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10" font-weight="600" fill="#5F6368">VERIFY</text>
+  <text x="960" y="142" font-family="'Google Sans', 'Inter', -apple-system, sans-serif" font-size="15" font-weight="600" fill="#202124">TB &amp; Wave</text>
+  <text x="960" y="163" font-family="'Inter', -apple-system, sans-serif" font-size="11.5" fill="#5F6368">Icarus / Questa</text>
+  <text x="960" y="179" font-family="'Inter', -apple-system, sans-serif" font-size="11.5" fill="#5F6368">VCD X/Z trace</text>
+
+  <!-- Feedback Self-Healing Loop: StaticChecker -> 4D Hardware IR -->
+  <path d="M 599 212 L 599 272 Q 599 282 589 282 L 361 282 Q 351 282 351 272 L 351 218" stroke="#E37400" stroke-width="1.5" stroke-dasharray="5 4" fill="none" marker-end="url(#arrow-amber)"/>
+  <rect x="390" y="264" width="170" height="34" rx="17" fill="#FEF7E0" stroke="#F9AB00" stroke-width="1"/>
+  <text x="475" y="285" text-anchor="middle" font-family="'Inter', -apple-system, sans-serif" font-size="11.5" font-weight="600" fill="#B06000">Clarify · AI Auto-Fix · Edit</text>
+
+  <!-- Export pill beneath 4D IR -->
+  <text x="32" y="285" font-family="'JetBrains Mono', Consolas, monospace" font-size="10.5" fill="#80868B">Artifacts: .ir.json · 2× PNG spec · .v / .sv · dump.vcd</text>
+</svg>

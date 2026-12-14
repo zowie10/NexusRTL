@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 330" width="1120" height="330" fill="none">
+  <defs>
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5" stroke="#9AA0A6" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5" stroke="#8AB4F8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5" stroke="#81C995" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5" stroke="#FDD663" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas background (GitHub dark native surface) -->
+  <rect x="0" y="0" width="1120" height="330" rx="16" fill="#0D1117" stroke="#30363D" stroke-width="1"/>
+
+  <!-- Subtle top header bar -->
+  <text x="32" y="34" font-family="'Google Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" font-weight="600" letter-spacing="1.2" fill="#8B949E">NEXUSRTL COMPILATION &amp; VERIFICATION PIPELINE</text>
+  <line x1="32" y1="48" x2="1088" y2="48" stroke="#21262D" stroke-width="1"/>
+
+  <!-- Stage 1: NL Spec -->
+  <rect x="32" y="82" width="168" height="122" rx="12" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+  <rect x="48" y="98" width="56" height="20" rx="10" fill="#21262D"/>
+  <text x="76" y="112" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10" font-weight="600" fill="#9AA0A6">STAGE 1</text>
+  <text x="48" y="142" font-family="'Google Sans', 'Inter', -apple-system, sans-serif" font-size="15" font-weight="600" fill="#F0F6FC">NL Specification</text>
+  <text x="48" y="163" font-family="'Inter', -apple-system, sans-serif" font-size="11.5" fill="#8B949E">Natural language or</text>
+  <text x="48" y="179" font-family="'Inter', -apple-system, sans-serif" font-size="11.5" fill="#8B949E">TXT hardware spec</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="200" y1="143" x2="236" y2="143" stroke="#9AA0A6" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
+
+  <!-- Stage 2: 4D Hardware IR (Highlighted Core) -->
+  <rect x="242" y="74" width="218" height="138" rx="12" fill="#161B22" stroke="#8AB4F8" stroke-width="1.6"/>
+  <rect x="258" y="90" width="90" height="20" rx="10" fill="#172A45"/>
+  <text x="303" y="104" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10" font-weight="600" fill="#8AB4F8">CORE CONTRACT</text>
+  <text x="258" y="132" font-family="'Google Sans', 'Inter', -apple-system, sans-serif" font-size="15.5" font-weight="600" fill="#F0F6FC">4D Hardware IR</text>
+  <!-- 4 micro pills inside IR card -->
+  <rect x="258" y="146" width="88" height="22" rx="6" fill="#0D1117" stroke="#30363D" stroke-width="1"/>
+  <text x="302" y="160" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10" fill="#C9D1D9">Interface</text>
+  <rect x="354" y="146" width="90" height="22" rx="6" fill="#0D1117" stroke="#30363D" stroke-width="1"/>
+  <text x="399" y="160" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10" fill="#C9D1D9">Timing &amp; FSM</text>
+  <rect x="258" y="174" width="88" height="22" rx="6" fill="#0D1117" stroke="#30363D" stroke-width="1"/>
+  <text x="302" y="188" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10" fill="#C9D1D9">Data Flow</text>
+  <rect x="354" y="174" width="90" height="22" rx="6" fill="#0D1117" stroke="#30363D" stroke-width="1"/>
+  <text x="399" y="188" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10" fill="#C9D1D9">Constraints</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="460" y1="143" x2="496" y2="143" stroke="#8AB4F8" stroke-width="1.5" marker-end="url(#arrow-blue)"/>
+
+  <!-- Stage 3: StaticChecker Gate -->
+  <rect x="502" y="74" width="194" height="138" rx="12" fill="#161B22" stroke="#81C995" stroke-width="1.5"/>
+  <rect x="518" y="90" width="86" height="20" rx="10" fill="#122B1E"/>
+  <text x="561" y="104" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10" font-weight="600" fill="#81C995">ZERO-TOKEN</text>
+  <text x="518" y="132" font-family="'Google Sans', 'Inter', -apple-system, sans-serif" font-size="15.5" font-weight="600" fill="#F0F6FC">StaticChecker</text>
+  <text x="518" y="153" font-family="'Inter', -apple-system, sans-serif" font-size="11.5" fill="#8B949E">· Variable closure</text>
+  <text x="518" y="170" font-family="'Inter', -apple-system, sans-serif" font-size="11.5" fill="#8B949E">· BFS FSM reachability</text>
+  <text x="518" y="187" font-family="'Inter', -apple-system, sans-serif" font-size="11.5" fill="#8B949E">· CDC, reset &amp; width</text>
+
+  <!-- Arrow 3 -> 4 (0 Fatal) -->
+  <line x1="696" y1="143" x2="748" y2="143" stroke="#81C995" stroke-width="1.5" marker-end="url(#arrow-green)"/>
+  <rect x="702" y="119" width="46" height="17" rx="8" fill="#122B1E"/>
+  <text x="725" y="131" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="9.5" font-weight="600" fill="#81C995">0 Fatal</text>
+
+  <!-- Stage 4: RTL Generation -->
+  <rect x="754" y="82" width="152" height="122" rx="12" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+  <rect x="770" y="98" width="56" height="20" rx="10" fill="#21262D"/>
+  <text x="798" y="112" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10" font-weight="600" fill="#9AA0A6">STAGE 4</text>
+  <text x="770" y="142" font-family="'Google Sans', 'Inter', -apple-system, sans-serif" font-size="15" font-weight="600" fill="#F0F6FC">RTL Synthesis</text>
+  <text x="770" y="163" font-family="'JetBrains Mono', Consolas, monospace" font-size="11" fill="#8B949E">Verilog-2001</text>
+  <text x="770" y="179" font-family="'JetBrains Mono', Consolas, monospace" font-size="11" fill="#8B949E">SystemVerilog</text>
+
+  <!-- Arrow 4 -> 5 -->
+  <line x1="906" y1="143" x2="938" y2="143" stroke="#9AA0A6" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
+
+  <!-- Stage 5: Simulation -->
+  <rect x="944" y="82" width="144" height="122" rx="12" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+  <rect x="960" y="98" width="56" height="20" rx="10" fill="#21262D"/>
+  <text x="988" y="112" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10" font-weight="600" fill="#9AA0A6">VERIFY</text>
+  <text x="960" y="142" font-family="'Google Sans', 'Inter', -apple-system, sans-serif" font-size="15" font-weight="600" fill="#F0F6FC">TB &amp; Wave</text>
+  <text x="960" y="163" font-family="'Inter', -apple-system, sans-serif" font-size="11.5" fill="#8B949E">Icarus / Questa</text>
+  <text x="960" y="179" font-family="'Inter', -apple-system, sans-serif" font-size="11.5" fill="#8B949E">VCD X/Z trace</text>
+
+  <!-- Feedback Self-Healing Loop -->
+  <path d="M 599 212 L 599 272 Q 599 282 589 282 L 361 282 Q 351 282 351 272 L 351 218" stroke="#FDD663" stroke-width="1.5" stroke-dasharray="5 4" fill="none" marker-end="url(#arrow-amber)"/>
+  <rect x="390" y="264" width="170" height="34" rx="17" fill="#2B2111" stroke="#FDD663" stroke-width="1"/>
+  <text x="475" y="285" text-anchor="middle" font-family="'Inter', -apple-system, sans-serif" font-size="11.5" font-weight="600" fill="#FDD663">Clarify · AI Auto-Fix · Edit</text>
+
+  <!-- Export pill -->
+  <text x="32" y="285" font-family="'JetBrains Mono', Consolas, monospace" font-size="10.5" fill="#6E7681">Artifacts: .ir.json · 2× PNG spec · .v / .sv · dump.vcd</text>
+</svg>
