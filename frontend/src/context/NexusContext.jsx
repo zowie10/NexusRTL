@@ -837,14 +837,16 @@ export function NexusProvider({ children }) {
     generateTB: async () => {
       if (!state.rtlCode || !beginDesignRequest()) return;
       const revision = state.irRevision;
+      const latestRtlMsg = state.messages.filter(message => message.kind === 'rtl' && message.revision === revision && message.status === 'complete').at(-1);
+      const rtlLanguage = latestRtlMsg?.rtlLanguage || state.workspaceUI?.rtlLanguage || 'verilog';
       addMessage('user', '请生成 Testbench', { uiAction: 'generate-tb' });
-      const eventId = addMessage('assistant', '正在生成 Testbench…', { kind: 'tb', rtlLanguage: state.messages.filter(message => message.kind === 'rtl' && message.revision === revision && message.status === 'complete').at(-1)?.rtlLanguage || 'verilog', revision, status: 'pending', saveId: generationId(), saveDestination: runtime.savedDestinations.get(state.messages.filter(message => message.kind === 'rtl' && message.revision === revision && message.status === 'complete').at(-1)?.id) || saveDestination.current, saveIR: state.messages.filter(message => message.kind === 'rtl' && message.revision === revision && message.status === 'complete').at(-1)?.saveIR, saveRTL: state.rtlCode });
+      const eventId = addMessage('assistant', '正在生成 Testbench…', { kind: 'tb', rtlLanguage, revision, status: 'pending', saveId: generationId(), saveDestination: runtime.savedDestinations.get(latestRtlMsg?.id) || saveDestination.current, saveIR: latestRtlMsg?.saveIR, saveRTL: state.rtlCode });
       dispatch({ type: 'SET_SIM_RUNNING', payload: true });
       try {
         const backendIR = frontendToBackendIR(state);
         const res = await sessionFetch(`${state.apiUrl}/generate-tb`, {
           method: 'POST', headers: getAuthHeaders(),
-          body: JSON.stringify({ api_url: state.llmApiUrl, api_key: state.llmApiKey, model_name: state.llmModelName, api_protocol: state.llmApiProtocol, ir: backendIR, rtl_code: state.rtlCode }),
+          body: JSON.stringify({ api_url: state.llmApiUrl, api_key: state.llmApiKey, model_name: state.llmModelName, api_protocol: state.llmApiProtocol, ir: backendIR, rtl_code: state.rtlCode, rtl_language: rtlLanguage }),
         });
         const data = await res.json();
         if (data.status === 'success') {
@@ -865,15 +867,18 @@ export function NexusProvider({ children }) {
     },
     runSim: async () => {
       if (!state.tbCode || !beginDesignRequest()) return;
+      const revision = state.irRevision;
+      const latestMsg = state.messages.filter(message => (message.kind === 'tb' || message.kind === 'rtl') && message.revision === revision && message.status === 'complete' && message.rtlLanguage).at(-1);
+      const rtlLanguage = latestMsg?.rtlLanguage || state.workspaceUI?.rtlLanguage || 'verilog';
       dispatch({ type: 'SET_SIM_RUNNING', payload: true });
-      addMessage('system', '⚡ 正在运行仿真...');
-      dispatch({ type: 'SET_SIM_OUTPUT', revision: state.irRevision, payload: '' });
-      dispatch({ type: 'SET_WAVEFORM', revision: state.irRevision, payload: '' });
+      addMessage('system', `⚡ 正在运行仿真（${rtlLanguage === 'systemverilog' ? 'SystemVerilog' : 'Verilog-2001'}）...`);
+      dispatch({ type: 'SET_SIM_OUTPUT', revision, payload: '' });
+      dispatch({ type: 'SET_WAVEFORM', revision, payload: '' });
       try {
         const backendIR = frontendToBackendIR(state);
         const res = await sessionFetch(`${state.apiUrl}/run-simulation`, {
           method: 'POST', headers: getAuthHeaders(),
-          body: JSON.stringify({ api_url: state.llmApiUrl, api_key: state.llmApiKey, model_name: state.llmModelName, api_protocol: state.llmApiProtocol, ir: backendIR, rtl_code: state.rtlCode, tb_code: state.tbCode }),
+          body: JSON.stringify({ api_url: state.llmApiUrl, api_key: state.llmApiKey, model_name: state.llmModelName, api_protocol: state.llmApiProtocol, ir: backendIR, rtl_code: state.rtlCode, tb_code: state.tbCode, rtl_language: rtlLanguage }),
         });
         const data = await res.json();
         dispatch({ type: 'SET_SIM_OUTPUT', revision: state.irRevision, payload: data.sim_output || data.error_detail || '' });

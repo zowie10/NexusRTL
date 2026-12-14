@@ -2,6 +2,7 @@
 NexusRTL 静态缺陷检查引擎 — 14条规则，用户友好提示
 """
 from __future__ import annotations
+from collections import deque
 import re
 from typing import Optional
 from dataclasses import dataclass, field
@@ -72,7 +73,6 @@ class StaticChecker:
         self.check_handshake_completeness()
         self.check_fsm_completeness()
         self.check_signed_attribute()
-        self.check_overflow_matches_notes()
         # 新增：IR 保真度检查
         self.check_ir_fidelity()
         self.check_arithmetic_width_ambiguity()
@@ -161,13 +161,19 @@ class StaticChecker:
         all_text = ""
         for ts in self.ir.control_data_flow.trigger_sources:
             all_src.update(ts.source_signals)
-            all_text += " " + ts.logic_description.lower()
+            all_text += " " + (ts.logic_description or "")
+        for t in self.ir.timing_fsm.fsm_transitions:
+            all_text += " " + (t.condition or "")
+        for s in self.ir.timing_fsm.fsm_states:
+            for out in s.outputs:
+                all_text += " " + (out.value or "")
         for sig_name in self.ctx.input_signals:
             if sig_name in (self.ir.timing_fsm.clock_name, self.ir.timing_fsm.reset_name):
                 continue
-            if sig_name in all_src or sig_name.lower() in all_text:
+            if sig_name in all_src or self._contains_signal(all_text, sig_name, case_insensitive=True):
                 continue
-            if any(sig_name in dp.expression or sig_name.lower() in dp.description.lower()
+            if any(self._contains_signal(dp.expression or "", sig_name)
+                   or self._contains_signal(dp.description or "", sig_name, case_insensitive=True)
                    for dp in self.ir.control_data_flow.data_path_logic):
                 continue
             self.ctx.warn(
@@ -194,8 +200,37 @@ class StaticChecker:
         fsm = self.ir.timing_fsm
         if not fsm.fsm_states or not fsm.fsm_transitions:
             return
-        incoming = {t.to_state for t in fsm.fsm_transitions} | {s.default_transition for s in fsm.fsm_states if s.default_transition}
+        state_names = {s.name for s in fsm.fsm_states}
         reset_state = (fsm.initial_state or "").strip()
+
+        if reset_state and reset_state in state_names:
+            adj: dict[str, set[str]] = {name: set() for name in state_names}
+            for t in fsm.fsm_transitions:
+                if t.from_state in adj and t.to_state in state_names:
+                    adj[t.from_state].add(t.to_state)
+            for s in fsm.fsm_states:
+                if s.default_transition and s.default_transition in state_names:
+                    adj[s.name].add(s.default_transition)
+
+            visited = {reset_state}
+            queue = deque([reset_state])
+            while queue:
+                curr = queue.popleft()
+                for nxt in adj.get(curr, ()):
+                    if nxt not in visited:
+                        visited.add(nxt)
+                        queue.append(nxt)
+
+            for s in fsm.fsm_states:
+                if s.name not in visited:
+                    self.ctx.warn(
+                        f"FSM 不可达: '{s.name}' 无法从初态 '{reset_state}' 到达",
+                        f"状态 '{s.name}' 无法从初始状态 '{reset_state}' 沿转移路径到达（可能是缺少入边或孤立环）。",
+                        "请问这个状态在什么条件下会被进入？", f"timing_fsm.fsm_states[{s.name}]",
+                        [f"在②号表格中添加从可达状态指向 '{s.name}' 的 transition", "如不需要则删除该状态"])
+            return
+
+        incoming = {t.to_state for t in fsm.fsm_transitions} | {s.default_transition for s in fsm.fsm_states if s.default_transition}
         for s in fsm.fsm_states:
             if s.name != reset_state and s.name not in incoming:
                 self.ctx.warn(
@@ -222,12 +257,12 @@ class StaticChecker:
             # 根据数据通路推断建议位宽
             suggestions = []
             for dp in self.ir.control_data_flow.data_path_logic:
-                expr = (dp.expression or "") + (dp.description or "")
-                if sig.name not in expr:
+                expr = (dp.expression or "") + " " + (dp.description or "")
+                if not self._contains_signal(expr, sig.name):
                     continue
                 # 找参与运算的输入信号位宽
                 in_widths = [s.width for s in self.ir.interface_def
-                             if s.width > 0 and str(s.name) in expr and s.direction.value == 'input']
+                             if s.width > 0 and self._contains_signal(expr, str(s.name)) and s.direction.value == 'input']
                 if in_widths:
                     max_w = max(in_widths)
                     if '+' in expr or '-' in expr:
@@ -277,8 +312,15 @@ class StaticChecker:
     # 变量闭环 & 格式完整性（确定性规则，不依赖 LLM）
     # ═══════════════════════════════════════════════════════════
 
+    def _contains_signal(self, text: str, sig_name: str, case_insensitive: bool = False) -> bool:
+        """按 ASCII 标识符边界匹配信号名，避免短名（如 a）误命中长名（如 data_in），并兼容中英混排文本"""
+        if not text or not sig_name:
+            return False
+        flags = re.IGNORECASE if case_insensitive else 0
+        return bool(re.search(rf'(?<![A-Za-z0-9_]){re.escape(sig_name)}(?![A-Za-z0-9_])', text, flags))
+
     def _extract_identifiers(self, text: str) -> set[str]:
-        """从 Verilog 表达式/条件中提取非关键字标识符"""
+        """从 Verilog 表达式/条件中提取非关键字标识符（支持单字母信号，避免吞入相邻中文）"""
         if not text:
             return set()
         # Verilog 关键字 + 硬件原语
@@ -286,11 +328,11 @@ class StaticChecker:
             "posedge", "negedge", "or", "and", "not", "assign", "always",
             "begin", "end", "if", "else", "case", "endcase", "wire", "reg",
             "input", "output", "inout", "module", "endmodule", "parameter",
-            "localparam", "signed", "unsigned", "posedge", "negedge",
+            "localparam", "signed", "unsigned", "_",
         }
-        # 匹配 Verilog 标识符: [a-zA-Z_][a-zA-Z0-9_]*
+        # 匹配 Verilog 标识符（含单字母信号如 x/z/a/b/q）: [a-zA-Z_][a-zA-Z0-9_]*
         text = re.sub(r"(?:\d+)?'[sS]?[bBoOdDhH][0-9a-fA-F_xXzZ?]+|'[01xXzZ]", " ", text)
-        ids = set(re.findall(r'\b([a-zA-Z_]\w+)\b', text))
+        ids = set(re.findall(r'(?<![A-Za-z0-9_])([a-zA-Z_][a-zA-Z0-9_]*)(?![A-Za-z0-9_])', text))
         # 过滤数字字面量
         ids = {i for i in ids if not re.match(r'^\d+[bo]?[xXzZ_]', i) and not i.startswith("0x")}
         return ids - keywords
@@ -378,21 +420,28 @@ class StaticChecker:
             suggestions)
 
     def check_overflow_notes_mismatch(self):
-        """[Warning] notes 中的默认声明与约束实际值矛盾"""
+        """[Warning] notes 中的溢出声明与 constraints.overflow_handling 矛盾"""
         notes = (self.ir.notes or "").strip()
+        if not notes:
+            return
         overflow = str(self.ir.constraints.overflow_handling.value if hasattr(
             self.ir.constraints.overflow_handling, 'value') else self.ir.constraints.overflow_handling)
 
         # notes 说"回绕"但约束不是 wrap
         if "回绕" in notes and overflow != "wrap":
+            suggestions = (
+                ["删除 notes 中'回绕'声明并追加 '📌 用户已确认溢出行为：饱和截断'", "统一为 'wrap' 并更新 constraints"]
+                if overflow == "saturate"
+                else [f"统一为 '{overflow}' 并更新 notes", "统一为 'wrap' 并更新 constraints"]
+            )
             self.ctx.warn(
                 f"溢出声明矛盾: notes 含'回绕'但约束为 '{overflow}'",
-                f"notes 中声明了默认回绕，但 constraints.overflow_handling 实际为 '{overflow}'。",
+                f"notes 中有回绕相关声明，但 constraints.overflow_handling 实际为 '{overflow}'。",
                 f"请确认溢出行为是 '{overflow}' 还是 'wrap'。",
                 "constraints.overflow_handling",
-                [f"统一为 '{overflow}' 并更新 notes", f"统一为 'wrap' 并更新 constraints"])
-        # 约束是 wrap 但 notes 有"饱和"相关
-        if "饱和" in notes and overflow == "wrap":
+                suggestions)
+        # 约束是 wrap 但 notes 明确提及"饱和"（排除“未指定”类提醒）
+        if overflow == "wrap" and "饱和" in notes and "未指定" not in notes:
             self.ctx.warn(
                 "溢出声明矛盾: 约束为 'wrap' 但 notes 提及'饱和'",
                 "notes 中有饱和相关声明，但 constraints.overflow_handling 为 'wrap'。",
@@ -478,23 +527,6 @@ class StaticChecker:
                     "interface_def",
                     ["统一设为 signed=true（有符号）", "统一设为 signed=false（无符号）"])
 
-    def check_overflow_matches_notes(self):
-        """[Warning] 约束 overflow=saturate 但 notes 出现冲突声明"""
-        overflow = str(self.ir.constraints.overflow_handling.value if hasattr(
-            self.ir.constraints.overflow_handling, 'value') else self.ir.constraints.overflow_handling)
-        notes = (self.ir.notes or "")
-        if overflow == "saturate" and ("默认回绕" in notes or "回绕" in notes):
-            self.ctx.warn(
-                "溢出声明矛盾: 约束为 saturate 但 notes 提及'回绕'",
-                "constraints.overflow_handling=saturate，但 notes 中有回绕相关声明。请清理冲突声明。",
-                "请确认溢出行为。", "constraints.overflow_handling + notes",
-                ["删除 notes 中'回绕'声明并追加 '📌 用户已确认溢出行为：饱和截断'"])
-        if overflow == "wrap" and ("饱和" in notes and "未指定" not in notes):
-            self.ctx.warn(
-                "溢出声明矛盾: 约束为 wrap 但 notes 提及'饱和'",
-                "constraints.overflow_handling=wrap，但 notes 中有饱和相关声明。",
-                "请确认溢出行为。", "constraints.overflow_handling + notes",
-                ["如需求确实需要饱和则改为 'saturate'", "否则清理 notes"])
 
     def check_arithmetic_width_ambiguity(self):
         """[Warning] 算术运算结果位宽歧义：输入位宽已知但输出位宽未定义"""
@@ -512,7 +544,7 @@ class StaticChecker:
                 if getattr(out, 'width', 0) == 0:
                     # 找到参与运算的输入
                     in_widths = [getattr(s, 'width', 0) for s in inputs
-                                 if str(s.name) in expr and getattr(s, 'width', 0) > 0]
+                                 if self._contains_signal(expr, str(s.name)) and getattr(s, 'width', 0) > 0]
                     if in_widths:
                         max_in = max(in_widths)
                         self.ctx.warn(
@@ -623,7 +655,7 @@ class StaticChecker:
                     continue
                 # 找表达式里引用的输入信号
                 in_widths = [getattr(s, 'width', 0) for s in self.ir.interface_def
-                             if str(s.name) in expr and getattr(s, 'width', 0) > out_w
+                             if self._contains_signal(expr, str(s.name)) and getattr(s, 'width', 0) > out_w
                              and str(s.direction.value) in ("input", "inout")]
                 if in_widths:
                     self.ctx.warn(

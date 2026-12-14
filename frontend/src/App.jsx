@@ -113,7 +113,16 @@ function AppContent() {
   if (page === 'contact') {
     pageContent = <ContactPage onBack={() => setPage('landing')} />;
   } else if (page === 'docs') {
-    pageContent = <DocsPage onBack={() => setPage('landing')} />;
+    pageContent = (
+      <DocsPage
+        onBack={() => setPage('landing')}
+        onEnterWorkspace={enterWorkspace}
+        onConfigAPI={openModels}
+        onContact={() => setPage('contact')}
+        lang={lang}
+        onLanguage={setLang}
+      />
+    );
   } else if (page === 'workspace') {
     pageContent = (
       <div className={`nexus-workspace-page ${isBooting ? 'is-loading' : skeletonDelay ? 'is-skeleton' : 'is-revealed'}`}>

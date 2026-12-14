@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useNexus } from '../context/NexusContext';
 import { frontendToBackendIR } from '../data/irConverter.js';
 import { exportIRLongImage } from '../data/exportIR.js';
@@ -109,6 +110,71 @@ function GenerationModePicker({ mode, onChange, disabled, lang }) {
       })}
     </div>}
   </div>;
+}
+
+function IRHelpTooltip({ title, text }) {
+  const triggerRef = useRef(null);
+  const [pos, setPos] = useState(null);
+
+  const openTip = useCallback(() => {
+    const el = triggerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const popW = 248;
+    const pad = 12;
+    const centerX = rect.left + rect.width / 2;
+    const left = Math.max(pad, Math.min(window.innerWidth - popW - pad, centerX - popW / 2));
+    const arrowLeft = Math.max(16, Math.min(popW - 16, centerX - left));
+    const showAbove = rect.top > 130;
+    setPos({
+      left,
+      top: showAbove ? rect.top - 10 : rect.bottom + 10,
+      arrowLeft,
+      placement: showAbove ? 'top' : 'bottom',
+    });
+  }, []);
+
+  const closeTip = useCallback(() => setPos(null), []);
+
+  useEffect(() => {
+    if (!pos) return undefined;
+    const onDismiss = () => setPos(null);
+    window.addEventListener('scroll', onDismiss, true);
+    window.addEventListener('resize', onDismiss);
+    return () => {
+      window.removeEventListener('scroll', onDismiss, true);
+      window.removeEventListener('resize', onDismiss);
+    };
+  }, [pos]);
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        className="ws-ir-help-btn"
+        aria-label={title}
+        onMouseEnter={openTip}
+        onMouseLeave={closeTip}
+        onFocus={openTip}
+        onBlur={closeTip}
+        onClick={() => (pos ? closeTip() : openTip())}
+      >
+        ?
+      </button>
+      {pos && createPortal(
+        <div
+          role="tooltip"
+          className={`ws-ir-popover is-${pos.placement}`}
+          style={{ left: `${pos.left}px`, top: `${pos.top}px`, '--arrow-left': `${pos.arrowLeft}px` }}
+        >
+          <div className="ws-ir-popover-title">{title}</div>
+          <p className="ws-ir-popover-text">{text}</p>
+        </div>,
+        document.body
+      )}
+    </>
+  );
 }
 
 export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 'system', onOpenSettings, storageConfig = null, storageError = '', onReady }) {
@@ -548,7 +614,7 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
       <div className="ws-ir-card-header">
         <span className={`ws-ir-icon-badge ${iconBg}`}>{icon}</span>
         <span className="text-[12px] font-semibold tracking-tight text-slate-800 dark:text-slate-100 truncate">{title}</span>
-        {tooltip && <span className="relative group shrink-0"><span className="text-[10px] text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-help border border-slate-200 dark:border-slate-700 rounded-full w-4 h-4 inline-flex items-center justify-center transition-colors">?</span><span className="absolute left-0 top-full mt-1.5 w-48 px-3 py-2 rounded-xl text-[11px] leading-relaxed bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md border border-slate-200/80 dark:border-zinc-700 text-slate-600 dark:text-slate-300 shadow-lg opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity z-30">{tooltip}</span></span>}
+        {tooltip && <IRHelpTooltip title={title} text={tooltip} />}
         <span className="ws-ir-count-pill shrink-0">{t.rows((data||[]).length)}</span>
         <CopyButton lang={lang} getText={()=>(data||[]).map(r=>{const v=getValues(r);const f=getFields(r);return Object.keys(f).map((k,i)=>v[i]).join(' | ')}).join('\n')||'(empty)'} className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0" title={copy('复制此表', 'Copy table')} iconClassName="w-3 h-3"/>
       </div>
@@ -923,27 +989,9 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                   </>
                 )}
               </div>:<div className="flex flex-col items-center w-full">
-                <div className="mb-7 text-center ws-hero-header">
-                  <div className="ws-hero-emblem" aria-hidden="true">
-                    <span className="ws-emblem-pins is-top" />
-                    <span className="ws-emblem-pins is-bottom" />
-                    <span className="ws-emblem-pins is-left" />
-                    <span className="ws-emblem-pins is-right" />
-                    <Cpu className="w-[22px] h-[22px] ws-emblem-icon" strokeWidth={1.75} />
-                  </div>
-                  <div className="ws-hero-eyebrow">
-                    <span className="ws-hero-eyebrow-dot" aria-hidden="true" />
-                    <span>NEXUSRTL STUDIO · 4D HARDWARE IR</span>
-                  </div>
+                <div className="mb-9 text-center ws-hero-header">
                   <h2 className="ws-hero-title">{t.welcomeTitle}</h2>
-                  <p className="ws-hero-subtitle max-w-lg mx-auto">{t.describe}</p>
-                  <div className="ws-hero-pillars" aria-hidden="true">
-                    <span>{copy('四维 IR 建模', '4D IR Modeling')}</span>
-                    <span className="ws-hero-pillar-sep" />
-                    <span>{copy('静态门控自愈', 'Pre-RTL Gate')}</span>
-                    <span className="ws-hero-pillar-sep" />
-                    <span>{copy('SV / Testbench 闭环', 'SV & TB Loop')}</span>
-                  </div>
+                  <p className="ws-hero-subtitle max-w-md mx-auto">{t.describe}</p>
                 </div>
                 {/* 输入框 - 居中显示 */}
                 <div className="w-full max-w-2xl ws-welcome-composer-wrap">
@@ -980,43 +1028,30 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                       </div>
                     </div>
                   </div>
-                  {/* 快速硬件设计蓝图 — 领域分类 + 一键换一批 */}
+                  {/* 极简示例建议 — 留白克制，不堆叠花哨标签 */}
                   <div className={`mt-5 workspace-chips-area transition-opacity duration-200 ${(hasIR || input.trim()) ? 'opacity-0 pointer-events-none select-none' : 'opacity-100'}`}
                     aria-hidden={Boolean(hasIR || input.trim())} inert={Boolean(hasIR || input.trim()) || undefined}>
-                    <div className="ws-blueprints-bar">
-                      <span className="ws-blueprints-heading">{copy('快速设计蓝图', 'Quick Blueprints')}</span>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    {randomChips.map((item,origIdx)=>({ item, c: copy(item.zh, item.en), origIdx })).filter(({origIdx}) => !hiddenChips.includes(origIdx)).map(({ item, c, origIdx }, visibleIdx)=>(
+                      <div key={`${item.spec}-${origIdx}`} role="button" tabIndex={0} style={{ '--stagger-index': visibleIdx }}
+                        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setInput(c); taRef.current?.focus(); } }}
+                        className="ws-prompt-card group"
+                        onClick={()=>{setInput(c); taRef.current?.focus();}}>
+                        <span className="text-[12.5px] leading-[1.6] font-normal text-slate-600 dark:text-slate-300 group-hover:text-slate-950 dark:group-hover:text-white pr-4 transition-colors">{c}</span>
+                        <span className="ws-prompt-arrow self-end"><ArrowUpRight className="w-3.5 h-3.5" /></span>
+                        <button type="button" onClick={(e)=>{e.stopPropagation();setHiddenChips(p=>[...p,origIdx]);}} className="absolute top-2 right-2 p-1 rounded-full text-slate-300 hover:text-slate-600 hover:bg-slate-100/90 dark:hover:bg-slate-700 dark:hover:text-slate-200 opacity-0 group-hover:opacity-100 transition-opacity" title={t.close} aria-label={t.close}>✕</button>
+                      </div>
+                    ))}
+                    </div>
+                    <div className="flex justify-end mt-2">
                       <button
                         type="button"
                         className="ws-blueprints-shuffle"
                         onClick={() => { setRandomChips(pickRandomChips(3)); setHiddenChips([]); }}
                       >
                         <RefreshCw className="w-3 h-3" />
-                        <span>{copy('换一批', 'Shuffle')}</span>
+                        <span>{copy('换一批', 'More examples')}</span>
                       </button>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    {randomChips.map((item,origIdx)=>({ item, c: copy(item.zh, item.en), origIdx })).filter(({origIdx}) => !hiddenChips.includes(origIdx)).map(({ item, c, origIdx }, visibleIdx)=>(
-                      <div key={`${item.spec}-${origIdx}`} role="button" tabIndex={0} style={{ '--stagger-index': visibleIdx }}
-                        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setInput(c); taRef.current?.focus(); } }}
-                        className={`ws-prompt-card is-tone-${item.tone} group`}
-                        onClick={()=>{setInput(c); taRef.current?.focus();}}>
-                        <div className="flex items-center justify-between gap-2 pr-4">
-                          <span className={`ws-prompt-cat is-tone-${item.tone}`}>
-                            <span className="ws-prompt-cat-dot" />
-                            <span>{copy(item.tag, item.tagEn)}</span>
-                          </span>
-                          <span className="ws-prompt-spec">{item.spec}</span>
-                        </div>
-                        <span className="text-[12.5px] leading-[1.6] font-medium text-slate-700 dark:text-slate-200 group-hover:text-slate-950 dark:group-hover:text-white transition-colors">{c}</span>
-                        <div className="flex items-center justify-between pt-1 border-t border-slate-200/60 dark:border-white/[0.06]">
-                          <span className="text-[10.5px] font-medium text-slate-400 dark:text-slate-500 group-hover:text-slate-600 dark:group-hover:text-slate-300 transition-colors">
-                            {copy('载入设计规格', 'Load spec')}
-                          </span>
-                          <span className="ws-prompt-arrow"><ArrowUpRight className="w-3.5 h-3.5" /></span>
-                        </div>
-                        <button type="button" onClick={(e)=>{e.stopPropagation();setHiddenChips(p=>[...p,origIdx]);}} className="absolute top-2.5 right-2 p-1 rounded-full text-slate-300 hover:text-slate-600 hover:bg-slate-100/90 dark:hover:bg-slate-700 dark:hover:text-slate-200 opacity-0 group-hover:opacity-100 transition-opacity" title={t.close} aria-label={t.close}>✕</button>
-                      </div>
-                    ))}
                     </div>
                   </div>
                 </div>

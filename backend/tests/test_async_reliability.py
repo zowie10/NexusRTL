@@ -65,13 +65,21 @@ class ReliabilityTests(unittest.IsolatedAsyncioTestCase):
                 await main._nl_to_ir_two_phase(client, 'mock', '设计状态机')
             self.assertEqual(client.chat.completions.create.await_count, 2)
 
-    async def test_phase2_timeout_does_not_split(self):
+    async def test_phase2_timeout_degrades_to_split(self):
         data = numeric_fixture()
         phase1 = {k: v for k, v in data.items() if k not in ('timing_fsm', 'control_data_flow')}
+        # Phase 2 首次超时 → 进入 Phase 2a+2b 拆分降级；降级也全败 → 报错，共 4 次调用
         client = client_with(response(phase1), asyncio.TimeoutError())
         with self.assertRaises(ValueError):
             await main._nl_to_ir_two_phase(client, 'mock', '设计状态机')
-        self.assertEqual(client.chat.completions.create.await_count, 2)
+        self.assertEqual(client.chat.completions.create.await_count, 4)
+        # 拆分降级成功时返回合并后的 IR，不再因首次超时直接失败
+        client = client_with(response(phase1), asyncio.TimeoutError(),
+                             response(data['timing_fsm']), response(data['control_data_flow']))
+        ir = await main._nl_to_ir_two_phase(client, 'mock', '设计状态机')
+        self.assertEqual(client.chat.completions.create.await_count, 4)
+        self.assertEqual([s.name for s in ir.timing_fsm.fsm_states],
+                         [s['name'] for s in data['timing_fsm']['fsm_states']])
 
     async def test_two_completions_overlap(self):
         started = 0

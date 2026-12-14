@@ -25,7 +25,7 @@ def classify_result(returncode, stdout, stderr):
     return {'status': 'success', 'verification_status': 'unverified', 'functional_passed': None}
 
 
-def run_simulation_process(rtl_code, tb_code):
+def run_simulation_process(rtl_code, tb_code, rtl_language='systemverilog'):
     simulator = None
     if shutil.which('iverilog') and shutil.which('vvp'):
         simulator = 'Icarus Verilog'
@@ -37,7 +37,7 @@ def run_simulation_process(rtl_code, tb_code):
     if not rtl_code.strip() or not tb_code.strip():
         return {'status': 'error', 'verification_status': 'invalid_input', 'functional_passed': None,
                 'error_detail': 'RTL 和 Testbench 均不能为空。'}
-    dangerous = [r'\$system\b', r'\$fopen\b', r'\$fwrite\b', r'\$sformat\b',
+    dangerous = [r'\$system\b', r'\$fopen\b', r'\$fwrite\b',
                  r'\$sdf_annotate\b', r'\$readmem[hb]', r'\$writemem[hb]', r'\bDPI-C\b']
     for name, code in [('RTL', rtl_code), ('Testbench', tb_code)]:
         if any(re.search(pattern, code, re.IGNORECASE) for pattern in dangerous):
@@ -49,24 +49,29 @@ def run_simulation_process(rtl_code, tb_code):
     if not top:
         return {'status': 'error', 'verification_status': 'invalid_input', 'functional_passed': None,
                 'error_detail': 'Testbench 缺少合法模块名称。'}
+    is_verilog = str(rtl_language or '').strip().lower() == 'verilog'
+    dut_file = 'dut.v' if is_verilog else 'dut.sv'
+    tb_file = 'tb.v' if is_verilog else 'tb.sv'
     phase = 'compile'
     try:
         with tempfile.TemporaryDirectory(prefix='nexusrtl-') as directory:
             root = Path(directory)
-            (root / 'dut.sv').write_text(rtl_code, encoding='utf-8')
-            (root / 'tb.sv').write_text(tb_code, encoding='utf-8')
+            (root / dut_file).write_text(rtl_code, encoding='utf-8')
+            (root / tb_file).write_text(tb_code, encoding='utf-8')
             def run(args, timeout=30):
                 return subprocess.run(args, cwd=directory, capture_output=True, text=True,
                                       errors='replace', timeout=timeout)
             if simulator == 'Icarus Verilog':
-                compiled = run(['iverilog', '-g2012', '-s', top[1], '-o', 'sim.vvp', 'dut.sv', 'tb.sv'])
+                std_flag = '-g2005' if is_verilog else '-g2012'
+                compiled = run(['iverilog', std_flag, '-s', top[1], '-o', 'sim.vvp', dut_file, tb_file])
                 execute = ['vvp', 'sim.vvp']
             else:
                 library = run(['vlib', 'work'], timeout=10)
                 if library.returncode:
                     return {'status': 'error', 'verification_status': 'tool_error', 'functional_passed': None,
                             'error_detail': 'Questa 工作库创建失败。', 'sim_output': library.stdout + library.stderr}
-                compiled = run(['vlog', '-sv', '+acc', '-work', 'work', 'dut.sv', 'tb.sv'])
+                vlog_args = ['vlog', '+acc', '-work', 'work', dut_file, tb_file] if is_verilog else ['vlog', '-sv', '+acc', '-work', 'work', dut_file, tb_file]
+                compiled = run(vlog_args)
                 execute = [shutil.which('vsim') or shutil.which('questa'), '-c', '-onfinish', 'exit',
                            '-do', 'onerror {quit -code 1}; onbreak {quit -code 1}; run -all; quit -code 0',
                            '-work', 'work', top[1]]

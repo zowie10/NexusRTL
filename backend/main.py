@@ -486,17 +486,34 @@ def _sanitize_ir_data(data: dict) -> dict:
                     _cdf["trigger_sources"] = generated
                     logger.info(f"Sanitize: trigger_sources 兜底生成 {len(generated)} 条（含真实算式）")
 
-    # 2. 校验 triggerSource 是否为合法信号名，虚构名回退到第一个输出信号
-    valid_signals = [s.get("name", "") for s in (data.get("interface_def") or [])]
-    outputs = [s.get("name", "") for s in (data.get("interface_def") or [])
-               if isinstance(s, dict) and s.get("direction") in ("output", "inout")]
-    for cdf in (_cdf0.get("trigger_sources") or []):
-        ts = cdf.get("signal_name", "")
-        if ts and ts not in valid_signals:
-            # 允许次态寄存器名（以 _next 结尾）
-            if not ts.endswith("_next") and outputs:
-                cdf["signal_name"] = outputs[0]
-                logger.info(f"Sanitize: 虚构信号 '{ts}' 修正为 '{outputs[0]}'")
+    # 2. trigger_sources 仅保留接口端口信号；非端口内部寄存器（如 acc/cnt）归入 data_path_logic，不强行篡改端口名
+    valid_signals = {s.get("name", "") for s in (data.get("interface_def") or []) if isinstance(s, dict) and s.get("name")}
+    if isinstance(data.get("control_data_flow"), dict):
+        cdf_dict = data["control_data_flow"]
+        raw_ts = cdf_dict.get("trigger_sources") or []
+        dpl_list = cdf_dict.get("data_path_logic")
+        if not isinstance(dpl_list, list):
+            dpl_list = []
+            cdf_dict["data_path_logic"] = dpl_list
+        existing_dp_names = {d.get("name") for d in dpl_list if isinstance(d, dict) and d.get("name")}
+        kept_ts = []
+        for ts_item in raw_ts:
+            if not isinstance(ts_item, dict):
+                continue
+            sig = (ts_item.get("signal_name") or "").strip()
+            if sig and sig in valid_signals:
+                kept_ts.append(ts_item)
+            elif sig:
+                expr = (ts_item.get("logic_description") or "").strip()
+                if sig not in existing_dp_names and expr:
+                    dpl_list.append({
+                        "name": sig,
+                        "expression": expr,
+                        "description": ts_item.get("trigger_condition") or "内部寄存器更新逻辑",
+                    })
+                    existing_dp_names.add(sig)
+                logger.info(f"Sanitize: 非端口信号 '{sig}' 已从 trigger_sources 归入 data_path_logic")
+        cdf_dict["trigger_sources"] = kept_ts
 
     # 3. 默认策略注入：检测缺省参数，逐条追加 ⚠️ 声明（时序逻辑才加时钟类声明）
     _inject_default_policy_notes(data)
@@ -537,8 +554,8 @@ def _sanitize_ir_data(data: dict) -> dict:
         else:
             if c.get("overflow_handling") not in ("wrap", "saturate", "carry_out", "trap"):
                 c["overflow_handling"] = "wrap"
-            if c.get("reset_behavior") not in ("async_active_low", "async_active_high", "sync_active_low", "sync_active_high"):
-                c["reset_behavior"] = "async_active_low"
+            if c.get("reset_behavior") not in ("async_active_low", "async_active_high", "sync_active_low", "sync_active_high", "unspecified"):
+                c["reset_behavior"] = "unspecified"
         # 时序逻辑：reset_value 裸数字 → 推断位宽并格式化
         if has_clock:
             rv = str(c.get("reset_value") or "")
@@ -849,7 +866,7 @@ async def _nl_to_ir_two_phase_impl(client, model_name: str, user_message: str) -
                 # 找同名 data_path_logic
                 dp_item = {"name": name, "expression": f"// TODO: define logic for {name}", "description": f"输出信号 {name} 的驱动逻辑"}
                 datapath.append(dp_item)
-                triggers.append({"signal_name": name, "trigger_condition": "组合逻辑", "logic_description": f"{name} 的组合逻辑表达式"})
+                triggers.append({"signal_name": name, "trigger_condition": "组合逻辑", "logic_description": f"// TODO: define logic for {name}"})
             phase2_data = {"timing_fsm": {"pipeline_stages": 0, "fsm_states": [], "fsm_transitions": []},
                            "control_data_flow": {"trigger_sources": triggers, "data_path_logic": datapath}}
             logger.info(f"组合逻辑：自动生成兜底 control_data_flow, outputs={len(outputs)}")
@@ -869,9 +886,11 @@ async def _nl_to_ir_two_phase_impl(client, model_name: str, user_message: str) -
             if raw:
                 phase2_data = _extract_json_block(raw)
                 logger.info(f"Phase2 one-shot: keys={list(phase2_data.keys())[:4]}")
-        except (APITimeoutError, APIConnectionError, asyncio.TimeoutError) as e:
-            logger.warning("Phase2 one-shot 失败: %s", type(e).__name__)
-            raise ValueError("数据流推导超时或连接失败，未生成完整 IR，请稍后重试。") from None
+        except (APITimeoutError, APIConnectionError, asyncio.TimeoutError, ValueError) as e:
+            # 超时/连接失败/JSON 解析失败 → 保持 phase2_data=None，进入下方 Phase 2a+2b 拆分降级；
+            # UpstreamBusy（503 服务繁忙）不在捕获之列，必须继续上抛，不再追加请求
+            logger.warning("Phase2 one-shot 失败，进入拆分降级: %s", type(e).__name__)
+            phase2_data = None
 
         # ===== 降级：Phase 2a(FSM) + 2b(数据流) 拆分 =====
         if not phase2_data:
@@ -962,15 +981,26 @@ async def _nl_to_ir_two_phase_impl(client, model_name: str, user_message: str) -
     # Reset polarity is an independent specification; do not infer active-low from sync/async.
 
     # ===== 最终交付校验（Fail-Fast）=====
-    # 非 partial 成功路径：control_data_flow 无任何有效算式 → 拒绝交付
+    # 非 partial 成功路径：control_data_flow 无任何有效算式（含 TODO 占位符视为无效）→ 拒绝交付
+    def _is_valid_logic_text(text: object) -> bool:
+        s = text.strip() if isinstance(text, str) else ""
+        if not s:
+            return False
+        if re.search(r"\bTODO\b", s, re.IGNORECASE):
+            return False
+        return True
+
     ts_list = cdf.get("trigger_sources") or []
     dp_list = cdf.get("data_path_logic") or []
     has_valid_ts = any(
-        isinstance(t, dict) and (t.get("logic_description") or "").strip()
+        isinstance(t, dict) and _is_valid_logic_text(t.get("logic_description"))
         for t in ts_list
     )
     has_valid_dp = any(
-        isinstance(d, dict) and ((d.get("expression") or d.get("description") or "")).strip()
+        isinstance(d, dict) and (
+            _is_valid_logic_text(d.get("expression"))
+            or (not (d.get("expression") or "").strip() and _is_valid_logic_text(d.get("description")))
+        )
         for d in dp_list
     )
     # 纯组合逻辑：只有 trigger_sources 也合法（表达式在 logic_description 里）
@@ -990,7 +1020,7 @@ async def _nl_to_ir_two_phase_impl(client, model_name: str, user_message: str) -
     # 统一走 sanitize + normalize（含 id 注入、语法清洗、notes 回填）
     _normalize_ir_fields(merged)
     _sanitize_ir_data(merged)
-    return HardwareIR(**merged), None
+    return HardwareIR(**merged)
 
 
 def _normalize_ir_fields(data: dict) -> dict:
@@ -998,9 +1028,9 @@ def _normalize_ir_fields(data: dict) -> dict:
     # 修复 constraints 中的类型问题
     if "constraints" in data and isinstance(data["constraints"], dict):
         c = data["constraints"]
-        # reset_value 必须是字符串
+        # reset_value 必须是字符串（None 归一为空串，禁止变成字面量 "None"）
         if "reset_value" in c and not isinstance(c["reset_value"], str):
-            c["reset_value"] = str(c["reset_value"])
+            c["reset_value"] = "" if c["reset_value"] is None else str(c["reset_value"])
         # 修复 interface_def 中的 width 类型（LLM 可能返回字符串）
     if "interface_def" in data:
         # 防御：过滤掉非 dict 的项（LLM 可能返回字符串数组）
@@ -1096,8 +1126,14 @@ def _normalize_ir_fields(data: dict) -> dict:
                 for dp in cd_data["data_path_logic"]:
                     if "data_path" in dp and "expression" not in dp:
                         dp["expression"] = dp.pop("data_path")
-                    if "logic_expr" in dp and "expression" not in dp:
-                        dp["expression"] = dp.pop("logicExpr")
+                    # 兼容 logic_expr / logicExpr 两种别名（判断键与弹出键必须一致，避免 KeyError）
+                    alias = dp.pop("logic_expr", None)
+                    if alias is None:
+                        alias = dp.pop("logicExpr", None)
+                    else:
+                        dp.pop("logicExpr", None)
+                    if alias is not None and "expression" not in dp:
+                        dp["expression"] = alias
         data["control_data_flow"] = cd_data
 
     # constraints 扁平化
@@ -1140,14 +1176,14 @@ def _normalize_ir_fields(data: dict) -> dict:
             if key in _overflow_map and str(oh) != _overflow_map[key]:
                 c["overflow_handling"] = _overflow_map[key]
                 logger.info(f"Sanitize: overflow_handling '{oh}' → '{c['overflow_handling']}'")
-        # reset_behavior 无效值（none/null/无/no_reset）→ 回退默认异步低电平
+        # reset_behavior 无效/缺失值（none/null/无/no_reset）→ 统一归一化为 unspecified，交由 StaticChecker 触发澄清
         rb = c.get("reset_behavior")
         if rb is not None and str(rb).strip().lower() in (
-            "none", "null", "无", "无复位", "无时钟", "no_reset", "noreset",
+            "", "none", "null", "无", "无复位", "无时钟", "no_reset", "noreset",
             "no_reset_needed", "not_applicable", "n/a", "na", "不适用", "无需复位",
         ):
-            c["reset_behavior"] = "async_active_low"
-            logger.info(f"Sanitize: reset_behavior 无效值 '{rb}' 修正为 async_active_low")
+            c["reset_behavior"] = "unspecified"
+            logger.info(f"Sanitize: reset_behavior 无效值 '{rb}' 归一化为 unspecified")
 
     # notes / exceptionLogic
     if "exceptionLogic" in data and "exception_logic" not in data:
@@ -1267,7 +1303,7 @@ async def nl_to_ir(req: NL2IRRequest, request: Request, _auth=DependsOnAuth):
         # 统一走两阶段串行提取（Phase1 接口约束 + Phase2 FSM/数据流）。
         # 单阶段完整版 prompt 过长，flash 等轻量模型易混淆 JSON 嵌套类型（control_data_flow 输出 []），
         # 两阶段对小模型更稳定；高质量规则已移植进 Phase 1/Phase 2 prompt。
-        ir, _ = await _while_connected(request, _nl_to_ir_two_phase(client, req.model_name, req.message, total_timeout=NL2IR_TOTAL_TIMEOUT))
+        ir = await _while_connected(request, _nl_to_ir_two_phase(client, req.model_name, req.message, total_timeout=NL2IR_TOTAL_TIMEOUT))
         logger.info(f"IR parsed: interface={len(ir.interface_def)}, fsm={len(ir.timing_fsm.fsm_states)}, trig={len(ir.control_data_flow.trigger_sources)}, notes_len={len(ir.notes or '')}")
 
         # 生成友好的响应消息
@@ -1316,6 +1352,7 @@ async def nl_to_ir_stream(req: NL2IRRequest, _auth=DependsOnAuth):
 
     """SSE 流式 NL→IR，实时推送各阶段进度"""
     async def event_stream():
+        client = None
         try:
             client = _make_client(req.api_url, req.api_key, api_protocol=req.api_protocol)
             yield f"data: {json.dumps({'stage': 'phase1', 'text': '正在提取接口与约束...'}, ensure_ascii=False)}\n\n"
@@ -1374,7 +1411,8 @@ async def nl_to_ir_stream(req: NL2IRRequest, _auth=DependsOnAuth):
             yield f"data: {json.dumps({**e.payload(), 'text': str(e)} if isinstance(e, UpstreamBusy) else {'stage': 'error', 'text': '模型服务请求失败，请稍后重试。'}, ensure_ascii=False)}\n\n"
 
         finally:
-            await client.close()
+            if client is not None:
+                await client.close()
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")
 
@@ -1397,6 +1435,7 @@ async def nl_to_ir_split(req: NL2IRSplitRequest, _auth=DependsOnAuth):
     """Phase 2 拆分模式：先单独生成 FSM，再单独生成数据流（每个输出信号逐个）"""
 
     from prompts import NL2IR_SPLIT_FSM_SYSTEM, NL2IR_SPLIT_DATAPATH_SYSTEM
+    client = None
     try:
         client = _make_async_client(req.api_url, req.api_key, api_protocol=req.api_protocol)
         # 拆分模式的每个小步骤（FSM/单信号数据流）flash 也要 40~60 秒，给足 90 秒
@@ -1452,10 +1491,13 @@ async def nl_to_ir_split(req: NL2IRSplitRequest, _auth=DependsOnAuth):
             )
             raw2 = (resp2.choices[0].message.content or "").strip()
             d = _extract_json_block(raw2)
-            if d.get("trigger_sources"):
-                trigger_sources.extend(d["trigger_sources"])
-            if d.get("data_path_logic"):
-                data_path_logic.extend(d["data_path_logic"])
+            cdf = d.get("control_data_flow", d) if isinstance(d, dict) else {}
+            if not isinstance(cdf, dict):
+                cdf = {}
+            if isinstance(cdf.get("trigger_sources"), list):
+                trigger_sources.extend(cdf["trigger_sources"])
+            if isinstance(cdf.get("data_path_logic"), list):
+                data_path_logic.extend(cdf["data_path_logic"])
             logger.info(f"Split datapath 综合推导: triggers={len(trigger_sources)}, datapath={len(data_path_logic)}")
         except (UpstreamBusy, APIError):
             raise
@@ -1500,7 +1542,8 @@ async def nl_to_ir_split(req: NL2IRSplitRequest, _auth=DependsOnAuth):
 
 
     finally:
-        await client.close()
+        if client is not None:
+            await client.close()
 
 
 # ── 方式 B 继续生成: 保留端口 + 新模型，只跑 Phase 2 ──
@@ -1523,6 +1566,7 @@ async def nl_to_ir_phase2(req: NL2IRPhase2Request, _auth=DependsOnAuth):
     """方式 B：保留 Phase 1 端口，用（更换后的）新模型只跑 Phase 2（FSM + 数据流）"""
 
     from prompts import NL2IR_PHASE2_SYSTEM, NL2IR_PHASE2_SYSTEM_LITE
+    client = None
     try:
         client = _make_async_client(req.api_url, req.api_key, api_protocol=req.api_protocol)
         iface_json = json.dumps(req.interface_def, ensure_ascii=False, indent=1)
@@ -1588,7 +1632,8 @@ async def nl_to_ir_phase2(req: NL2IRPhase2Request, _auth=DependsOnAuth):
 # ── 意图检查 ──────────────────────────────────────────────
 
     finally:
-        await client.close()
+        if client is not None:
+            await client.close()
 
 
 def _is_explicit_hardware(message: str) -> bool:
@@ -1927,6 +1972,7 @@ class GenTBRequest(PydanticBaseModel):
     ir: HardwareIR
     rtl_code: str
     tb_code: str = ""
+    rtl_language: Literal["verilog", "systemverilog"] = "systemverilog"
 
 @app.post("/api/generate-tb")
 async def generate_tb(req: GenTBRequest, _auth=DependsOnAuth):
@@ -1934,11 +1980,19 @@ async def generate_tb(req: GenTBRequest, _auth=DependsOnAuth):
     from prompts import GENERATE_TB_SYSTEM
     try:
         client = _make_client(req.api_url, req.api_key, api_protocol=req.api_protocol)
+        sys_prompt = GENERATE_TB_SYSTEM
+        if req.rtl_language == "verilog":
+            sys_prompt += (
+                "\n\n## Verilog-2001/2005 兼容约束（当前为 Verilog 模式）\n"
+                "- 严禁使用 SystemVerilog 专属语法（如 `logic`、`bit`、`always_ff`、`always_comb`、`typedef enum`、`++`、`$`/`$fatal` 等）。\n"
+                "- 统一使用标准 Verilog-2001 语法（`reg`、`wire`、`integer`、`always`、`localparam`）。\n"
+                "- 检查失败或看门狗超时时，打印 `NEXUSRTL_FAIL` 及原因后调用 `$finish;` 结束仿真（不要使用 `$fatal`）。"
+            )
         response = client.chat.completions.create(
             model=req.model_name,
             messages=[
-                {"role": "system", "content": GENERATE_TB_SYSTEM},
-                {"role": "user", "content": f"## HardwareIR\n```json\n{req.ir.model_dump_json(indent=2, exclude_none=True)}\n```\n\n## RTL Code\n```verilog\n{req.rtl_code}\n```\n\n请生成 Testbench："},
+                {"role": "system", "content": sys_prompt},
+                {"role": "user", "content": f"## 目标语言\n{req.rtl_language}\n\n## HardwareIR\n```json\n{req.ir.model_dump_json(indent=2, exclude_none=True)}\n```\n\n## RTL Code\n```verilog\n{req.rtl_code}\n```\n\n请生成 Testbench："},
             ],
             temperature=0.1, max_tokens=4096,
         )
@@ -1977,7 +2031,9 @@ async def run_simulation(req: GenTBRequest, _auth=DependsOnAuth):
     """执行仿真，并将运行状态与 TB 自检结果分开返回。"""
     import asyncio
     from simulation import run_simulation_process
-    result = await asyncio.to_thread(run_simulation_process, req.rtl_code, req.tb_code)
+    result = await asyncio.to_thread(
+        run_simulation_process, req.rtl_code, req.tb_code, rtl_language=req.rtl_language
+    )
     vcd_content = result.pop('vcd_content', '')
     if vcd_content:
         try:
@@ -2027,7 +2083,13 @@ def _parse_vcd_signals(vcd_text: str):
                 sym = m1.group(2)
                 info = signals.get(sym)
                 if info:
-                    val = 1 if val_char == '1' else 0
+                    v_low = val_char.lower()
+                    if v_low == '1':
+                        val = 1
+                    elif v_low == '0':
+                        val = 0
+                    else:
+                        val = v_low  # 保留 'x' / 'z' 不定态与高阻态，避免掩盖未复位问题
                     # 只记录真正的单比特信号（宽度=1），忽略多比特信号的最低比特片段
                     if info["width"] == 1:
                         data[info["name"]].append((current_time, val))
@@ -2040,8 +2102,16 @@ def _parse_vcd_signals(vcd_text: str):
                 sym = m2.group(2)
                 info = signals.get(sym)
                 if info:
-                    try: val = int(bin_str, 2)
-                    except: val = 0
+                    bin_low = bin_str.lower()
+                    if 'x' in bin_low:
+                        val = 'x'
+                    elif 'z' in bin_low:
+                        val = 'z'
+                    else:
+                        try:
+                            val = int(bin_low, 2)
+                        except ValueError:
+                            val = 'x'
                     data[info["name"]].append((current_time, val))
                 continue
 
@@ -2049,7 +2119,7 @@ def _parse_vcd_signals(vcd_text: str):
 
 
 def _generate_waveform_image(vcd_text: str) -> str:
-    """从 VCD 文本生成暗色波形图，返回 Base64 字符串"""
+    """从 VCD 文本生成暗色波形图，返回 Base64 字符串（标注 X 不定态 / Z 高阻态）"""
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
@@ -2057,8 +2127,11 @@ def _generate_waveform_image(vcd_text: str) -> str:
     if not data:
         return ""
 
-    # 选取有数据的信号（最多8个）
-    signal_names = [name for name, vals in data.items() if len(vals) > 1][:8]
+    # 选取有跳变或含不定态/高阻态的信号（最多8个）
+    signal_names = [
+        name for name, vals in data.items()
+        if len(vals) > 1 or any(v[1] in ('x', 'z') for v in vals)
+    ][:8]
     if not signal_names:
         return ""
 
@@ -2069,19 +2142,67 @@ def _generate_waveform_image(vcd_text: str) -> str:
         axes = [axes]
 
     fig.patch.set_facecolor('#0f172a')
+    global_max_time = max(
+        (v[0] for name in signal_names for v in data.get(name, [])),
+        default=0,
+    )
+    end_time = global_max_time + 100
 
     for ax, name in zip(axes, signal_names):
-        vals = [v for v in data.get(name, []) if v[1] >= 0]
-        vals.sort(key=lambda v: v[0])
-        if not vals: continue
+        vals = sorted(data.get(name, []), key=lambda v: v[0])
+        if not vals:
+            continue
 
-        # 添加仿真结束时刻的保持点
-        max_time = max(v[0] for v in vals)
-        vals.append((max_time + 100, vals[-1][1]))
+        num_vals = [v[1] for v in vals if isinstance(v[1], (int, float)) and v[1] >= 0]
+        if num_vals:
+            y_min, y_max = min(num_vals), max(num_vals)
+            if y_min == y_max:
+                y_lo, y_hi = (0.0, 1.0) if y_min in (0, 1) else (y_min - 0.5, y_max + 0.5)
+            else:
+                y_lo, y_hi = float(y_min), float(y_max)
+        else:
+            y_lo, y_hi = 0.0, 1.0
+        y_mid = (y_lo + y_hi) / 2.0
+        y_pad = 0.15 * max(y_hi - y_lo, 1.0)
 
-        times = [v[0] for v in vals]
-        values = [v[1] for v in vals]
-        ax.step(times, values, where='post', color='#22d3ee', linewidth=1.5)
+        seg_times: list[int] = []
+        seg_vals: list[float] = []
+
+        def _flush_segment():
+            if len(seg_times) >= 2:
+                ax.step(seg_times, seg_vals, where='post', color='#22d3ee', linewidth=1.5)
+            seg_times.clear()
+            seg_vals.clear()
+
+        for idx, (t0, val) in enumerate(vals):
+            t1 = vals[idx + 1][0] if idx + 1 < len(vals) else end_time
+            if t1 < t0:
+                t1 = t0
+            if val in ('x', 'z'):
+                _flush_segment()
+                if t1 > t0:
+                    if val == 'x':
+                        ax.axvspan(t0, t1, color='#ef4444', alpha=0.28, hatch='///', edgecolor='#f87171', linewidth=0.6)
+                        if (t1 - t0) >= end_time * 0.03:
+                            ax.text((t0 + t1) / 2.0, y_mid, 'X', color='#fca5a5', fontsize=8, fontweight='bold', ha='center', va='center')
+                    else:
+                        ax.axvspan(t0, t1, color='#f59e0b', alpha=0.22)
+                        ax.hlines(y_mid, t0, t1, colors='#fbbf24', linestyles='--', linewidth=1.2)
+                        if (t1 - t0) >= end_time * 0.03:
+                            ax.text((t0 + t1) / 2.0, y_mid, 'Z', color='#fde68a', fontsize=8, fontweight='bold', ha='center', va='center')
+            elif isinstance(val, (int, float)) and val >= 0:
+                if not seg_times:
+                    seg_times.append(t0)
+                    seg_vals.append(val)
+                elif seg_times[-1] != t0 or seg_vals[-1] != val:
+                    seg_times.append(t0)
+                    seg_vals.append(val)
+                if t1 > t0:
+                    seg_times.append(t1)
+                    seg_vals.append(val)
+        _flush_segment()
+
+        ax.set_ylim(y_lo - y_pad, y_hi + y_pad)
 
         # 样式
         ax.set_facecolor('#0f172a')
@@ -2291,21 +2412,13 @@ async def generate_all_in_one(req: NL2IRRequest, _auth=DependsOnAuth):
     """
     logger.info(f"Generate all-in-one: model={req.model_name}")
 
-    # Step 1: NL → IR
+    # Step 1: NL → IR（复用两阶段提取；异步客户端避免阻塞事件循环）
+    client = None
     try:
-        client = _make_client(req.api_url, req.api_key, api_protocol=req.api_protocol)
-        response = client.chat.completions.create(
-            model=req.model_name,
-            messages=[
-                {"role": "system", "content": NL2IR_PHASE1_SYSTEM},
-                {"role": "user", "content": _build_nl2ir_user_prompt(req.message, req.extra_instruction)},
-            ],
-            temperature=0.2,
-            max_tokens=4096,
-            response_format={"type": "json_object"},
-        )
-        raw_content = response.choices[0].message.content or ""
-        ir = _parse_ir_json(raw_content)
+        client = _make_async_client(req.api_url, req.api_key, api_protocol=req.api_protocol)
+        ir = await _nl_to_ir_two_phase(client, req.model_name, req.message)
+    except UpstreamBusy as exc:
+        return JSONResponse(exc.payload())
     except ValueError as e:
         return JSONResponse(
             status_code=422,
@@ -2334,6 +2447,9 @@ async def generate_all_in_one(req: NL2IRRequest, _auth=DependsOnAuth):
                 },
             },
         )
+    finally:
+        if client is not None:
+            await client.close()
 
     # Step 2: 静态检查
     checker = StaticChecker(ir)

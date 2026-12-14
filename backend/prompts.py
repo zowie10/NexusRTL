@@ -297,7 +297,7 @@ NL2IR_PHASE1_SYSTEM = """你是事实提取器，不是设计工程师。**不�
 - "饱和截断/saturate" → overflow_handling="saturate"
 - "回绕/wrap" → overflow_handling="wrap"
 - "有符号/signed" → arithmetic_type="signed"
-- "低电平复位" → reset_behavior="async_active_low"
+- 仅在明确说明同步/异步与极性时填写 reset_behavior（如"异步低电平复位" → "async_active_low"、"同步低电平复位" → "sync_active_low"、"异步高电平复位" → "async_active_high"、"同步高电平复位" → "sync_active_high"）；仅说"低电平复位"未说明同步/异步时保持 "unspecified" 并在 notes 标注 ⚠️
 - 用户**没说**的约束参数 → 不填。
 
 ## behavior_summary（只记录显式行为模式）
@@ -360,8 +360,8 @@ FSM 条件中出现的任何非接口变量（如 cnt），必须在 data_path_l
 每个 output 信号必须有对应 trigger_source，严禁空数组。同一信号的表达式不需要在 data_path_logic 中重复。
 
 ### 3. 表达式规范
-- **优先用语义描述**：`"累加后饱和截断为32位有符号最大值"` 比裸 Verilog 好。
-- 需要写算式时，用 RHS 纯表达式（禁止 assign、<=、分号）。
+- `expression` 与 `logic_description` **必须填写规范的纯右值（RHS）硬件表达式**（禁止 `assign`、`<=`、结尾分号 `;` 或纯中文描述），以便静态检查器精确提取变量做闭环校验。
+- 中文语义解释统一填写在 `description` 字段中。
 - trigger_condition：用户提了时钟才写 `"posedge clk"`，没提就写 `"未指定"`。
 
 ### 4. Valid/Ready 握手
@@ -404,10 +404,10 @@ stateful=true → timing_fsm.fsm_states 禁止空数组。internal_registers 非
   },
   "control_data_flow": {
     "trigger_sources": [
-      {"signal_name": "dout", "trigger_condition": "未指定", "logic_description": "acc的值"}
+      {"signal_name": "dout", "trigger_condition": "未指定", "logic_description": "acc"}
     ],
     "data_path_logic": [
-      {"name": "acc", "expression": "累加 din 并饱和截断", "description": "带饱和的累加器"}
+      {"name": "acc", "expression": "acc + din", "description": "累加 din 并饱和截断为 32 位有符号最大值"}
     ]
   }
 }
@@ -431,7 +431,7 @@ __INTERFACE_JSON__
 ## 硬性要求（违反将导致编译失败）
 1. **【变量闭环】** FSM 条件中出现的每一个非端口节点（如 count, cnt），必须强制在 data_path_logic 中声明其更新算式！
 2. **【100% 驱动覆盖】** 每一个 output 端口必须在 trigger_sources 中有驱动定义，严禁输出空数组 []！
-3. **【表达式】** 优先用语义描述。需要算式时只写 RHS 纯表达式，禁止 assign、<=、分号。trigger_condition 没指定时钟就不写。
+3. **【表达式】** `expression` 与 `logic_description` 必须写规范的 RHS 硬件表达式（禁止 assign、<=、分号及中文散文），中文语义说明统一写在 `description` 字段。trigger_condition 没指定时钟就写 `未指定`。
 4. **【Valid/Ready】** 完整握手。**【stateful】** stateful=true 时 fsm_states 禁空。**【不发明】** 不补 clk/rst_n，不编状态名，不写位扩展语法。
 
 ## 输出格式
@@ -445,10 +445,10 @@ __INTERFACE_JSON__
   },
   "control_data_flow": {
     "trigger_sources": [
-      {"signal_name": "dout", "trigger_condition": "未指定", "logic_description": "acc的值"}
+      {"signal_name": "dout", "trigger_condition": "未指定", "logic_description": "acc"}
     ],
     "data_path_logic": [
-      {"name": "acc", "expression": "累加并饱和截断", "description": "带饱和的累加器"}
+      {"name": "acc", "expression": "acc + din", "description": "带饱和截断的累加器"}
     ]
   }
 }
@@ -511,7 +511,7 @@ __FSM_JSON__
 ## 任务
 基于已推导的 FSM，为每个 output 信号定义驱动逻辑（trigger_sources），为行为摘要中提到的内部寄存器定义更新逻辑（data_path_logic）。
 - trigger_condition：用户提了时钟才写 posedge clk，没提写组合逻辑或未指定。
-- expression：优先语义描述，需算式时写 RHS 纯表达式，禁止 assign/<=/分号。
+- `expression` 与 `logic_description`：必须填写规范的 RHS 硬件表达式（禁止 assign/<=/分号及中文散文），中文语义解释统一放在 `description` 字段。
 
 ## 输出格式
 **直接输出 JSON：**
@@ -566,10 +566,10 @@ __INTERFACE_JSON__
 {
   "control_data_flow": {
     "trigger_sources": [
-      {"signal_name": "dout", "trigger_condition": "未指定", "logic_description": "acc的值"}
+      {"signal_name": "dout", "trigger_condition": "未指定", "logic_description": "acc"}
     ],
     "data_path_logic": [
-      {"name": "acc", "expression": "累加并饱和截断", "description": "带饱和的累加器"}
+      {"name": "acc", "expression": "acc + din", "description": "带饱和截断的累加器"}
     ]
   }
 }

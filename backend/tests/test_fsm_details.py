@@ -98,7 +98,7 @@ class FSMTests(unittest.TestCase):
             responses = [phase1, {}, data['timing_fsm'], data['control_data_flow']] if fallback else [phase1, phase2]
             client = mock_client(*responses)
             with self.subTest(fallback=fallback), self.assertLogs('nexusrtl', level='INFO') as logs:
-                ir, _ = asyncio.run(main._nl_to_ir_two_phase(client, 'mock-model', spec))
+                ir = asyncio.run(main._nl_to_ir_two_phase(client, 'mock-model', spec))
             self.assertEqual([s.outputs[0].value for s in ir.timing_fsm.fsm_states], ['0', '0', '0', '1'])
             self.assertEqual(len(ir.timing_fsm.fsm_transitions), 4)
             self.assertEqual(client.chat.completions.create.call_count, len(responses))
@@ -196,7 +196,7 @@ class FSMTests(unittest.TestCase):
         client.with_options.return_value = client
         client.chat.completions.create = AsyncMock()
         client.chat.completions.create.side_effect = [SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(x)))]) for x in [phase1, {k: data[k] for k in ['timing_fsm', 'control_data_flow']}]]
-        ir, _ = asyncio.run(main._nl_to_ir_two_phase(client, 'test-model', 'FSM pulse_detect asynchronous active_low unsigned ' + 'x' * 400 + ' initial_state WAIT_ZERO'))
+        ir = asyncio.run(main._nl_to_ir_two_phase(client, 'test-model', 'FSM pulse_detect asynchronous active_low unsigned ' + 'x' * 400 + ' initial_state WAIT_ZERO'))
         self.assertEqual(ir.module_name, 'pulse_detect')
         self.assertIn('retain me', ir.notes)
         self.assertEqual(ir.timing_fsm.initial_state, 'WAIT_ZERO')

@@ -3,7 +3,7 @@ import sys
 import unittest
 from pathlib import Path
 from subprocess import CompletedProcess, TimeoutExpired
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -142,18 +142,21 @@ class GenerationGateTests(unittest.TestCase):
         async def collect(response):
             return ''.join([chunk async for chunk in response.body_iterator])
         for language in ('verilog', 'systemverilog'):
-            with self.subTest(language=language), patch.object(main, '_make_client') as make_client, \
-                 patch.object(main, '_parse_ir_json', return_value=ir), \
+            with self.subTest(language=language), \
+                 patch.object(main, '_make_async_client', return_value=AsyncMock()) as make_async_client, \
+                 patch.object(main, '_nl_to_ir_two_phase', AsyncMock(return_value=ir)) as two_phase, \
+                 patch.object(main, '_make_client') as make_client, \
                  patch.object(main, 'StaticChecker') as checker:
                 checker.return_value.run.return_value = SimpleNamespace(fatals=[], warnings=[])
                 make_client.return_value.chat.completions.create.side_effect = [
-                    SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='{}'))]),
                     [SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content='module dut; endmodule'))])],
                 ]
                 response = asyncio.run(main.generate_all_in_one(NL2IRRequest(
                     api_url='https://example.invalid', api_key='unused', message='adder', rtl_language=language)))
                 events = asyncio.run(collect(response))
                 self.assertIn('"rtl_language": "' + language + '"', events)
+                two_phase.assert_awaited_once()
+                make_async_client.return_value.close.assert_awaited_once()
                 messages = make_client.return_value.chat.completions.create.call_args.kwargs['messages']
                 self.assert_language_prompts(messages, language)
 

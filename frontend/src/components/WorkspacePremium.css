@@ -55,7 +55,7 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.09);
 }
 
-/* ── Atmospheric Silicon Studio Canvas (Architectural Dot Grid + Champagne/Sapphire Aura) ── */
+/* ── Quiet Minimalist Studio Canvas ── */
 .ws-welcome-stage {
   position: relative;
   isolation: isolate;
@@ -67,14 +67,6 @@
   z-index: -1;
   overflow: hidden;
   pointer-events: none;
-  background-image: radial-gradient(rgba(20, 20, 19, 0.085) 1px, transparent 1px);
-  background-size: 24px 24px;
-  mask-image: radial-gradient(ellipse 68% 64% at 50% 44%, black 18%, transparent 82%);
-  -webkit-mask-image: radial-gradient(ellipse 68% 64% at 50% 44%, black 18%, transparent 82%);
-}
-
-.dark .ws-welcome-ambient {
-  background-image: radial-gradient(rgba(255, 255, 255, 0.085) 1px, transparent 1px);
 }
 
 .ws-welcome-ambient::before,
@@ -82,39 +74,39 @@
   content: '';
   position: absolute;
   border-radius: 9999px;
-  filter: blur(78px);
-  opacity: 0.62;
+  filter: blur(92px);
+  opacity: 0.42;
   will-change: transform, opacity;
 }
 
 .ws-welcome-ambient::before {
-  width: 560px;
-  height: 340px;
-  top: 6%;
+  width: 580px;
+  height: 320px;
+  top: 10%;
   left: 50%;
-  transform: translateX(-62%);
-  background: radial-gradient(circle, rgba(196, 152, 82, 0.16) 0%, rgba(59, 130, 246, 0.09) 54%, transparent 76%);
-  animation: ws-ambient-drift-a 14s ease-in-out infinite alternate;
+  transform: translateX(-56%);
+  background: radial-gradient(circle, rgba(148, 163, 184, 0.16) 0%, transparent 72%);
+  animation: ws-ambient-drift-a 18s ease-in-out infinite alternate;
 }
 
 .ws-welcome-ambient::after {
-  width: 500px;
-  height: 320px;
-  top: 18%;
+  width: 480px;
+  height: 280px;
+  top: 22%;
   left: 50%;
-  transform: translateX(-28%);
-  background: radial-gradient(circle, rgba(0, 122, 255, 0.14) 0%, rgba(16, 185, 129, 0.07) 56%, transparent 76%);
-  animation: ws-ambient-drift-b 16s ease-in-out infinite alternate;
+  transform: translateX(-34%);
+  background: radial-gradient(circle, rgba(0, 122, 255, 0.08) 0%, transparent 74%);
+  animation: ws-ambient-drift-b 20s ease-in-out infinite alternate;
 }
 
 .dark .ws-welcome-ambient::before {
-  opacity: 0.44;
-  background: radial-gradient(circle, rgba(212, 168, 92, 0.18) 0%, rgba(56, 189, 248, 0.12) 52%, transparent 74%);
+  opacity: 0.28;
+  background: radial-gradient(circle, rgba(148, 163, 184, 0.14) 0%, transparent 72%);
 }
 
 .dark .ws-welcome-ambient::after {
-  opacity: 0.38;
-  background: radial-gradient(circle, rgba(56, 189, 248, 0.18) 0%, rgba(16, 185, 129, 0.08) 55%, transparent 74%);
+  opacity: 0.24;
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.12) 0%, transparent 74%);
 }
 
 /* ── Top Header Bar & Pipeline Stepper (Apple macOS Liquid Glass Segmented Pill) ── */
@@ -238,167 +230,38 @@
   background: var(--accent-green);
 }
 
-/* ── Hero Silicon Package Emblem & Editorial Studio Typography ── */
+/* ── Grand Minimalist Welcome Typography ── */
 .ws-hero-header {
   display: flex;
   flex-direction: column;
   align-items: center;
 }
 
-.ws-hero-emblem {
-  position: relative;
-  width: 56px;
-  height: 56px;
-  margin: 0 auto 18px;
-  border-radius: 17px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: linear-gradient(160deg, #1f2229 0%, #111318 100%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    0 4px 10px rgba(15, 23, 42, 0.18),
-    0 16px 34px -8px rgba(15, 23, 42, 0.26);
-  animation: ws-hero-emblem-in 680ms var(--ws-ease-out-expo) both;
-}
-
-.dark .ws-hero-emblem {
-  background: linear-gradient(160deg, #272932 0%, #15171e 100%);
-  border-color: rgba(255, 255, 255, 0.15);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    0 8px 26px rgba(0, 0, 0, 0.58),
-    0 0 0 1px rgba(212, 168, 92, 0.14);
-}
-
-.ws-emblem-icon {
-  color: #e6c687;
-  filter: drop-shadow(0 0 10px rgba(212, 168, 92, 0.45));
-}
-
-.ws-emblem-pins {
-  position: absolute;
-  pointer-events: none;
-  opacity: 0.52;
-}
-
-.ws-emblem-pins.is-top,
-.ws-emblem-pins.is-bottom {
-  left: 14px;
-  right: 14px;
-  height: 3px;
-  background-image: repeating-linear-gradient(90deg, #b8914c 0 2px, transparent 2px 7px);
-}
-.ws-emblem-pins.is-top { top: -5px; }
-.ws-emblem-pins.is-bottom { bottom: -5px; }
-
-.ws-emblem-pins.is-left,
-.ws-emblem-pins.is-right {
-  top: 14px;
-  bottom: 14px;
-  width: 3px;
-  background-image: repeating-linear-gradient(180deg, #b8914c 0 2px, transparent 2px 7px);
-}
-.ws-emblem-pins.is-left { left: -5px; }
-.ws-emblem-pins.is-right { right: -5px; }
-
-.ws-hero-emblem::after {
-  content: '';
-  position: absolute;
-  inset: -10px;
-  border-radius: 24px;
-  background: radial-gradient(circle, rgba(196, 152, 82, 0.22), rgba(0, 122, 255, 0.10) 52%, transparent 72%);
-  z-index: -1;
-  animation: ws-emblem-breathe 4.2s ease-in-out infinite;
-}
-
-.dark .ws-hero-emblem::after {
-  background: radial-gradient(circle, rgba(212, 168, 92, 0.28), rgba(56, 189, 248, 0.14) 52%, transparent 74%);
-}
-
-.ws-hero-eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 4px 12px;
-  margin-bottom: 12px;
-  border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.72);
-  border: 0.5px solid rgba(15, 23, 42, 0.08);
-  box-shadow: 0 2px 8px -4px rgba(15, 23, 42, 0.08);
-  font-family: 'JetBrains Mono', 'SF Mono', Consolas, monospace;
-  font-size: 10.5px;
+.ws-hero-title {
+  font-family: 'Noto Serif SC', 'Plus Jakarta Sans', 'PingFang SC', Georgia, serif;
+  font-size: clamp(1.85rem, 3vw, 2.35rem);
   font-weight: 600;
-  letter-spacing: 0.1em;
-  color: #6b6457;
+  letter-spacing: -0.028em;
+  line-height: 1.24;
+  color: #161618;
   animation: ws-reveal-up 580ms var(--ws-ease-out-expo) 40ms both;
 }
 
-.dark .ws-hero-eyebrow {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.1);
-  color: #c8b693;
-}
-
-.ws-hero-eyebrow-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 9999px;
-  background: #b8914c;
-  box-shadow: 0 0 0 3px rgba(184, 145, 76, 0.18);
-}
-
-.ws-hero-title {
-  font-family: 'Noto Serif SC', 'Space Grotesk', 'PingFang SC', Georgia, serif;
-  font-size: clamp(1.75rem, 2.7vw, 2.25rem);
-  font-weight: 700;
-  letter-spacing: -0.025em;
-  line-height: 1.24;
-  background: linear-gradient(180deg, #111318 0%, #3a3f4a 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: ws-reveal-up 620ms var(--ws-ease-out-expo) 80ms both;
-}
-
 .dark .ws-hero-title {
-  background: linear-gradient(180deg, #ffffff 0%, #cbd5e1 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: #f5f5f7;
 }
 
 .ws-hero-subtitle {
-  margin-top: 8px;
+  margin-top: 10px;
   font-size: 14px;
-  letter-spacing: -0.006em;
-  color: var(--nexus-500);
-  animation: ws-reveal-up 620ms var(--ws-ease-out-expo) 130ms both;
+  font-weight: 400;
+  letter-spacing: -0.004em;
+  color: #7c7c84;
+  animation: ws-reveal-up 580ms var(--ws-ease-out-expo) 100ms both;
 }
 
-.ws-hero-pillars {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 10px;
-  margin-top: 14px;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: #71717a;
-  animation: ws-reveal-up 620ms var(--ws-ease-out-expo) 160ms both;
-}
-
-.dark .ws-hero-pillars {
-  color: #a1a1aa;
-}
-
-.ws-hero-pillar-sep {
-  width: 3px;
-  height: 3px;
-  border-radius: 9999px;
-  background: rgba(184, 145, 76, 0.65);
+.dark .ws-hero-subtitle {
+  color: #8e8e93;
 }
 
 /* ── Flagship Floating Composer (Apple Liquid Glass Island) ── */
@@ -539,45 +402,27 @@
   transform: scale(0.93);
 }
 
-/* ── Quick Hardware Blueprints Header & Domain-Tagged Cards ── */
-.ws-blueprints-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 4px 10px;
-}
-
-.ws-blueprints-heading {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--nexus-500);
-}
-
+/* ── Minimalist Quiet Prompt Tiles ── */
 .ws-blueprints-shuffle {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 9px;
+  padding: 4px 10px;
   border-radius: 9999px;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--nexus-500);
+  font-size: 11.5px;
+  font-weight: 450;
+  color: #8e8e93;
   background: transparent;
-  border: 1px solid transparent;
-  transition: color 160ms ease, background-color 160ms ease, border-color 160ms ease, transform 140ms ease;
+  transition: color 160ms ease, background-color 160ms ease;
 }
 
 .ws-blueprints-shuffle:hover {
   color: var(--nexus-100);
-  background: rgba(15, 23, 42, 0.05);
-  border-color: rgba(15, 23, 42, 0.07);
+  background: rgba(15, 23, 42, 0.045);
 }
 
 .dark .ws-blueprints-shuffle:hover {
-  background: rgba(255, 255, 255, 0.07);
-  border-color: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.06);
 }
 
 .ws-blueprints-shuffle:active svg {
@@ -594,87 +439,44 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 11px;
-  padding: 13px 14px 12px;
-  border-radius: 18px;
-  background: var(--ws-surface-card);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  border: 1px solid var(--ws-border-hairline);
-  box-shadow: var(--ws-card-shadow);
+  gap: 10px;
+  min-height: 92px;
+  padding: 14px 15px 12px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.68);
+  border: 0.5px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025);
   text-align: left;
   cursor: pointer;
-  animation: ws-card-stagger-in 540ms var(--ws-ease-out-expo) both;
-  animation-delay: calc(200ms + var(--stagger-index, 0) * 65ms);
+  animation: ws-card-stagger-in 500ms var(--ws-ease-out-expo) both;
+  animation-delay: calc(160ms + var(--stagger-index, 0) * 55ms);
   transition:
-    transform 260ms var(--ws-ease-out-expo),
-    box-shadow 260ms var(--ws-ease-out-expo),
-    border-color 240ms var(--ws-ease-out-expo),
-    background-color 240ms var(--ws-ease-out-expo);
+    transform 240ms var(--ws-ease-out-expo),
+    box-shadow 240ms var(--ws-ease-out-expo),
+    border-color 200ms ease,
+    background-color 200ms ease;
 }
 
-.ws-prompt-card::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(135deg, rgba(184, 145, 76, 0.07) 0%, rgba(0, 122, 255, 0.03) 45%, transparent 72%);
-  opacity: 0;
-  transition: opacity 260ms var(--ws-ease-out-expo);
-  pointer-events: none;
+.dark .ws-prompt-card {
+  background: rgba(30, 30, 34, 0.58);
+  border-color: rgba(255, 255, 255, 0.075);
 }
 
 .ws-prompt-card:hover {
-  transform: translateY(-3px);
-  background: var(--ws-surface-card-hover);
-  border-color: var(--ws-border-hover);
-  box-shadow: var(--ws-card-shadow-hover);
+  transform: translateY(-2px);
+  background: rgba(255, 255, 255, 0.96);
+  border-color: rgba(15, 23, 42, 0.15);
+  box-shadow: 0 8px 22px -10px rgba(15, 23, 42, 0.1);
 }
 
-.ws-prompt-card:hover::before {
-  opacity: 1;
+.dark .ws-prompt-card:hover {
+  background: rgba(40, 40, 46, 0.88);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 10px 26px -10px rgba(0, 0, 0, 0.5);
 }
 
 .ws-prompt-card:active {
-  transform: translateY(-1px) scale(0.985);
-}
-
-.ws-prompt-cat {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 7.5px;
-  border-radius: 9999px;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}
-
-.ws-prompt-cat-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 9999px;
-  background: currentColor;
-}
-
-.ws-prompt-cat.is-tone-blue { background: rgba(0, 122, 255, 0.1); color: #0066d6; }
-.ws-prompt-cat.is-tone-emerald { background: rgba(16, 185, 129, 0.11); color: #047857; }
-.ws-prompt-cat.is-tone-amber { background: rgba(184, 134, 48, 0.13); color: #9a6715; }
-.ws-prompt-cat.is-tone-violet { background: rgba(99, 102, 241, 0.11); color: #4f46e5; }
-.ws-prompt-cat.is-tone-rose { background: rgba(244, 63, 94, 0.1); color: #be123c; }
-
-.dark .ws-prompt-cat.is-tone-blue { background: rgba(56, 189, 248, 0.15); color: #7dd3fc; }
-.dark .ws-prompt-cat.is-tone-emerald { background: rgba(52, 211, 153, 0.15); color: #6ee7b7; }
-.dark .ws-prompt-cat.is-tone-amber { background: rgba(245, 158, 11, 0.16); color: #fcd34d; }
-.dark .ws-prompt-cat.is-tone-violet { background: rgba(129, 140, 248, 0.16); color: #a5b4fc; }
-.dark .ws-prompt-cat.is-tone-rose { background: rgba(251, 113, 133, 0.15); color: #fda4af; }
-
-.ws-prompt-spec {
-  font-family: 'JetBrains Mono', 'SF Mono', Consolas, monospace;
-  font-size: 9.5px;
-  font-weight: 500;
-  color: var(--nexus-500);
-  opacity: 0.85;
-  white-space: nowrap;
+  transform: scale(0.985);
 }
 
 .ws-prompt-card:focus-visible {
@@ -1251,6 +1053,130 @@
   gap: 8px;
   padding: 10px 12px;
   border-bottom: 1px solid var(--ws-border-hairline);
+}
+
+/* ── IR 维度说明悬浮弹窗（Portal 渲染，绝不裁切，黑曜石毛玻璃气泡样式） ── */
+.ws-ir-help-btn {
+  width: 17px;
+  height: 17px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 600;
+  color: #8e8e93;
+  background: rgba(15, 23, 42, 0.045);
+  border: 0.5px solid rgba(15, 23, 42, 0.1);
+  cursor: help;
+  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease, transform 140ms ease;
+}
+
+.ws-ir-help-btn:hover,
+.ws-ir-help-btn:focus-visible {
+  color: #141413;
+  background: rgba(15, 23, 42, 0.09);
+  border-color: rgba(15, 23, 42, 0.18);
+  outline: none;
+}
+
+.dark .ws-ir-help-btn {
+  color: #98989f;
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.dark .ws-ir-help-btn:hover,
+.dark .ws-ir-help-btn:focus-visible {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+.ws-ir-popover {
+  position: fixed;
+  z-index: 9990;
+  width: 248px;
+  padding: 11px 13px 12px;
+  border-radius: 14px;
+  background: rgba(22, 22, 25, 0.92);
+  color: rgba(255, 255, 255, 0.92);
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 18px 38px -10px rgba(0, 0, 0, 0.36),
+    0 4px 12px -2px rgba(0, 0, 0, 0.18);
+  pointer-events: none;
+}
+
+.dark .ws-ir-popover {
+  background: rgba(42, 42, 48, 0.94);
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 20px 44px -10px rgba(0, 0, 0, 0.68);
+}
+
+.ws-ir-popover.is-top {
+  transform: translateY(-100%);
+  animation: ws-ir-pop-top 160ms var(--ws-ease-out-expo) both;
+}
+
+.ws-ir-popover.is-bottom {
+  animation: ws-ir-pop-bottom 160ms var(--ws-ease-out-expo) both;
+}
+
+.ws-ir-popover::before {
+  content: '';
+  position: absolute;
+  left: var(--arrow-left, 50%);
+  width: 9px;
+  height: 9px;
+  background: inherit;
+  border-color: rgba(255, 255, 255, 0.14);
+  border-style: solid;
+  border-width: 0;
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.ws-ir-popover.is-top::before {
+  bottom: -4.5px;
+  border-right-width: 0.5px;
+  border-bottom-width: 0.5px;
+}
+
+.ws-ir-popover.is-bottom::before {
+  top: -4.5px;
+  border-top-width: 0.5px;
+  border-left-width: 0.5px;
+}
+
+.ws-ir-popover-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: #ffffff;
+  margin-bottom: 4px;
+}
+
+.ws-ir-popover-text {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.58;
+  color: rgba(235, 235, 245, 0.8);
+}
+
+@keyframes ws-ir-pop-top {
+  from { opacity: 0; transform: translateY(calc(-100% + 4px)) scale(0.97); }
+  to { opacity: 1; transform: translateY(-100%) scale(1); }
+}
+
+@keyframes ws-ir-pop-bottom {
+  from { opacity: 0; transform: translateY(-4px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 .ws-ir-icon-badge {

@@ -308,15 +308,19 @@ HARDWARE_IR_JSON_SCHEMA = """
   "interface_def": [
     {
       "name": "信号名",
-      "width": "整数位宽",
+      "width": "整数位宽，0表示未指定",
       "direction": "input | output | inout",
       "cdc_flag": "boolean, 是否跨时钟域",
       "cdc_sync_mechanism": "若cdc_flag=true则填写同步机制，否则null",
+      "registered": "boolean | null, 输出是否寄存；null=未知",
+      "signed": "boolean | null, true=有符号, false=无符号, null=未指定",
+      "source_type": "explicit | derived | default | null",
       "description": "信号功能描述"
     }
   ],
   "timing_fsm": {
     "initial_state": "初始状态名，未知null",
+    "initial_state_source_type": "explicit | derived | default | null",
     "clock_name": "时钟信号名，未知空字符串",
     "clock_edge": "posedge | negedge | null",
     "clock_source_type": "explicit | derived | default | null",
@@ -324,7 +328,19 @@ HARDWARE_IR_JSON_SCHEMA = """
     "reset_source_type": "explicit | derived | default | null",
     "pipeline_stages": "流水线级数，0表示无流水线",
     "fsm_states": [
-      { "name": "状态名", "description": "状态描述", "outputs": [{"signal_name": "输出信号名", "value": "输出表达式"}], "default_transition": "默认目标状态或null" }
+      {
+        "name": "状态名",
+        "description": "状态描述",
+        "outputs": [
+          {
+            "signal_name": "输出信号名",
+            "value": "输出表达式",
+            "source_type": "explicit | derived | default | null"
+          }
+        ],
+        "default_transition": "默认目标状态或null",
+        "source_type": "explicit | derived | default | null"
+      }
     ],
     "fsm_transitions": [
       { "from_state": "源状态", "to_state": "目标状态", "condition": "迁移条件" }
@@ -336,27 +352,31 @@ HARDWARE_IR_JSON_SCHEMA = """
         "signal_name": "被驱动的输出信号名",
         "trigger_condition": "触发条件",
         "source_signals": ["源信号列表"],
-        "logic_description": "逻辑描述"
+        "logic_description": "规范 RHS 硬件表达式",
+        "source_type": "explicit | derived | default | null"
       }
     ],
     "data_path_logic": [
       {
         "name": "逻辑单元名",
-        "expression": "逻辑表达式",
-        "description": "描述"
+        "expression": "规范 RHS 硬件表达式",
+        "description": "功能描述",
+        "source_type": "explicit | derived | default | null"
       }
     ]
   },
   "constraints": {
-    "reset_behavior": "async_active_low | async_active_high | sync_active_low | sync_active_high",
-    "reset_value": "复位初值",
-    "overflow_handling": "wrap | saturate | carry_out | trap",
-    "clock_frequency_mhz": "时钟频率(MHz)",
+    "reset_behavior": "async_active_low | async_active_high | sync_active_low | sync_active_high | unspecified",
+    "reset_value": "数据寄存器复位初值；FSM初态使用timing_fsm.initial_state",
+    "overflow_handling": "wrap | saturate | carry_out | trap | unspecified",
+    "clock_frequency_mhz": "时钟频率(MHz)；纯组合逻辑可为0或null",
     "max_latency_cycles": "最大延迟周期，无约束则null",
+    "arithmetic_type": "signed | unsigned | null, 数值算术类型",
     "additional_constraints": ["额外约束"]
   },
   "notes": "补充说明",
-  "exception_logic": "异常/边界情况处理逻辑"
+  "exception_logic": "异常/边界情况处理逻辑",
+  "behavior_summary": "Phase 1 行为摘要对象"
 }
 """
 
