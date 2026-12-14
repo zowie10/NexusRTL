@@ -192,6 +192,8 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
   const setDirectRun = value => setWorkspaceUI({ directRun: value });
   const [importing, setImporting] = useState(false);
   const [importNotice, setImportNotice] = useState(null);
+  const [attachedFiles, setAttachedFiles] = useState([]);
+  const [previewFileId, setPreviewFileId] = useState(null);
   const promptFileRef = useRef(null);
   const importSequence = useRef(0);
   const [sidebarOn, setSidebarOn] = useState(() => !window.matchMedia('(max-width: 600px)').matches);
@@ -227,7 +229,7 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
   const hasSent = state.messages.some(message => message.role === 'user');
   useEffect(() => {
     importSequence.current += 1;
-    setImporting(false); setImportNotice(null); setManualCards(state.workspaceUI?.manualCards || {}); setEditingMsg(null);
+    setImporting(false); setImportNotice(null); setAttachedFiles([]); setPreviewFileId(null); setManualCards(state.workspaceUI?.manualCards || {}); setEditingMsg(null);
     setShowIRPanel(Boolean(state.interfaceDefs?.length)); setChatOpen(false);
     setSaveResults({}); setExportIntent(null); setExportChoice(false); setExportError('');
     setIrExportMenuOpen(false); setIrImageExporting(false);
@@ -357,21 +359,57 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
     return () => window.removeEventListener('resize', resize);
   }, [input, hasSent]);
   const importPrompt = async event => {
-    const file = event.target.files?.[0];
+    const files = Array.from(event.target.files || []);
     event.target.value = '';
-    if (!file || isProcessing || currentStage >= 2) return;
+    if (!files.length || isProcessing || currentStage >= 2) return;
     const sequence = ++importSequence.current;
     setImporting(true); setImportNotice(null);
     try {
-      const content = await readPromptFile(file);
+      const loaded = [];
+      for (const file of files) {
+        const content = await readPromptFile(file);
+        if (sequence !== importSequence.current) return;
+        const ext = (file.name.match(/\.([^/.]+)$/)?.[1] || 'TXT').toUpperCase().slice(0, 4);
+        const displayName = file.name.replace(/\.[^/.]+$/, '') || file.name;
+        loaded.push({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          name: file.name,
+          displayName,
+          ext,
+          content,
+          chars: content.length,
+        });
+      }
       if (sequence !== importSequence.current) return;
-      setInput(previous => previous.trim() ? `${previous}\n\n${content}` : content);
-      setImportNotice({ error: false, fileName: file.name });
+      setAttachedFiles(prev => {
+        const next = [...prev];
+        for (const item of loaded) {
+          const existingIdx = next.findIndex(f => f.name === item.name);
+          if (existingIdx >= 0) next[existingIdx] = item;
+          else next.push(item);
+        }
+        return next;
+      });
       (taRef.current || taRef2.current)?.focus();
     } catch (error) {
       if (sequence === importSequence.current) setImportNotice({ error: true, decodeError: error instanceof TypeError, text: error.message });
     } finally { if (sequence === importSequence.current) setImporting(false); }
   };
+
+  const removeAttachment = id => {
+    setAttachedFiles(prev => prev.filter(f => f.id !== id));
+    setPreviewFileId(prev => prev === id ? null : prev);
+    setImportNotice(null);
+  };
+
+  const moveAttachmentToInput = file => {
+    setInput(previous => previous.trim() ? `${previous}\n\n${file.content}` : file.content);
+    removeAttachment(file.id);
+    (taRef.current || taRef2.current)?.focus();
+  };
+
+  const hasPromptContent = Boolean(input.trim() || attachedFiles.length > 0);
+  const canSend = hasPromptContent && !importing && !isProcessing && currentStage < 2;
 
   // IR 数据到达时自动弹出面板
   useEffect(() => { if (hasIR) setShowIRPanel(true); }, [hasIR]);
@@ -387,8 +425,81 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
   },[]);
 
 
-  const handleSend = async () => { if(!input.trim()||isProcessing||importing)return; setImportNotice(null); const txt = input.trim(); const isDirect = generationMode === 'direct'; setInput(''); setDirectRun(isDirect); if(taRef.current){taRef.current.style.height='auto';}; if(taRef2.current){taRef2.current.style.height='auto';}; await (isDirect ? generateDirectRTL(txt) : submitNL(txt)); };
+  const handleSend = async () => {
+    const typed = input.trim();
+    const fileBlocks = attachedFiles.map(f => f.content.trim()).filter(Boolean);
+    const txt = [typed, ...fileBlocks].filter(Boolean).join('\n\n');
+    if (!txt || isProcessing || importing || currentStage >= 2) return;
+    setImportNotice(null);
+    setAttachedFiles([]);
+    setPreviewFileId(null);
+    const isDirect = generationMode === 'direct';
+    setInput('');
+    setDirectRun(isDirect);
+    if (taRef.current) { taRef.current.style.height = 'auto'; }
+    if (taRef2.current) { taRef2.current.style.height = 'auto'; }
+    await (isDirect ? generateDirectRTL(txt) : submitNL(txt));
+  };
   const handleKeyDown = e => { if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();handleSend();} };
+
+  const previewFile = attachedFiles.find(f => f.id === previewFileId) || null;
+  const attachmentTray = (attachedFiles.length > 0 || importing || importNotice?.error) ? (
+    <div className="ws-attachment-tray">
+      {attachedFiles.length > 0 && (
+        <div className="ws-attachment-list">
+          {attachedFiles.map(file => {
+            const isPreviewing = previewFileId === file.id;
+            return (
+              <div
+                key={file.id}
+                className={`ws-attachment-card ${isPreviewing ? 'is-active' : ''}`}
+                title={`${file.name} · ${t.chars(file.chars)}`}
+              >
+                <button
+                  type="button"
+                  className="ws-attachment-main"
+                  onClick={() => setPreviewFileId(prev => prev === file.id ? null : file.id)}
+                >
+                  <span className="ws-attachment-badge">{file.ext}</span>
+                  <span className="ws-attachment-name">{file.displayName}</span>
+                </button>
+                <button
+                  type="button"
+                  className="ws-attachment-remove"
+                  aria-label={copy(`移除 ${file.name}`, `Remove ${file.name}`)}
+                  title={copy(`移除 ${file.name}`, `Remove ${file.name}`)}
+                  onClick={e => { e.stopPropagation(); removeAttachment(file.id); }}
+                >
+                  <X className="w-3 h-3" strokeWidth={2.5} />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {previewFile && (
+        <div className="ws-attachment-preview">
+          <div className="ws-attachment-preview-head">
+            <span className="ws-attachment-preview-meta">
+              <strong>{previewFile.name}</strong>
+              <span>{t.chars(previewFile.chars)}</span>
+            </span>
+            <div className="ws-attachment-preview-actions">
+              <button type="button" onClick={() => moveAttachmentToInput(previewFile)}>
+                {copy('填入输入框编辑', 'Edit in input')}
+              </button>
+              <button type="button" onClick={() => setPreviewFileId(null)}>
+                {copy('收起', 'Close')}
+              </button>
+            </div>
+          </div>
+          <pre className="ws-attachment-preview-body">{previewFile.content}</pre>
+        </div>
+      )}
+      {importing && <p role="status" className="workspace-import-notice ws-import-inline">{t.importPending}</p>}
+      {importNotice?.error && <p role="alert" className="workspace-import-notice ws-import-inline is-error">{importText}</p>}
+    </div>
+  ) : null;
 
   const startVoice = useCallback(()=>{
     const SR = window.SpeechRecognition||window.webkitSpeechRecognition; if(!SR)return;
@@ -1007,13 +1118,13 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                           className="ws-apple-action-btn">{p.label}</button>
                       ))}
                     </div>
-                    {(importing || importNotice) && <p role={importNotice?.error ? 'alert' : 'status'} className={`workspace-import-notice ${importNotice?.error ? 'is-error' : ''}`}>{importText}</p>}<div className="workspace-composer-body">
-                      <textarea ref={taRef} value={input} onChange={e=>setInput(e.target.value)} onKeyDown={handleKeyDown} placeholder={t.placeholder} rows={1} disabled={isProcessing || currentStage >= 2} className="workspace-composer-textarea resize-none outline-none bg-transparent text-slate-800 dark:text-slate-100 placeholder:text-slate-400/90 disabled:cursor-not-allowed"/>
+                    {attachmentTray}<div className="workspace-composer-body">
+                      <textarea ref={taRef} value={input} onChange={e=>setInput(e.target.value)} onKeyDown={handleKeyDown} placeholder={attachedFiles.length > 0 ? copy('可补充额外要求，或直接回车发送附件…', 'Add notes or press Enter to send attached file…') : t.placeholder} rows={1} disabled={isProcessing || currentStage >= 2} className="workspace-composer-textarea resize-none outline-none bg-transparent text-slate-800 dark:text-slate-100 placeholder:text-slate-400/90 disabled:cursor-not-allowed"/>
                       <div className="workspace-composer-toolbar">
                       <button type="button" aria-label={t.importPrompt} title={t.importPrompt} onClick={()=>promptFileRef.current?.click()} disabled={importing || isProcessing || currentStage >= 2} className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 dark:hover:text-slate-200 shrink-0 disabled:opacity-40"><Plus className="w-[18px] h-[18px]"/></button>
 
                       <div className="flex items-center gap-1.5 shrink-0">
-                        {generationMode === 'direct' && input.trim() && !isProcessing && currentStage < 2 && languagePicker}
+                        {generationMode === 'direct' && hasPromptContent && !isProcessing && currentStage < 2 && languagePicker}
                         <ProviderModelPicker lang={lang} onConfigure={onConfigAPI} designFlow disabled={isProcessing || state.simRunning}/>
                         <GenerationModePicker lang={lang} mode={generationMode} onChange={setGenerationMode} disabled={isProcessing || currentStage >= 2}/>
                         <span className="hidden sm:block w-px h-4 bg-slate-200/80 dark:bg-slate-700/80 mx-0.5" aria-hidden="true" />
@@ -1022,15 +1133,15 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                         {isBusy ? (
                           <button type="button" aria-label={copy('暂停运行', 'Pause')} title={copy('暂停运行', 'Pause')} onClick={pauseTask} className="ws-stop-btn"><Square className="w-3.5 h-3.5" fill="currentColor"/></button>
                         ) : (
-                          <button type="button" aria-label={t.send} onClick={handleSend} disabled={!input.trim() || importing || isProcessing || currentStage >= 2} className="ws-send-btn"><Send className="w-4 h-4 -translate-x-[0.5px] translate-y-[0.5px]"/></button>
+                          <button type="button" aria-label={t.send} onClick={handleSend} disabled={!canSend} className="ws-send-btn"><Send className="w-4 h-4 -translate-x-[0.5px] translate-y-[0.5px]"/></button>
                         )}
                       </div>
                       </div>
                     </div>
                   </div>
                   {/* 极简示例建议 — 留白克制，不堆叠花哨标签 */}
-                  <div className={`mt-5 workspace-chips-area transition-opacity duration-200 ${(hasIR || input.trim()) ? 'opacity-0 pointer-events-none select-none' : 'opacity-100'}`}
-                    aria-hidden={Boolean(hasIR || input.trim())} inert={Boolean(hasIR || input.trim()) || undefined}>
+                  <div className={`mt-5 workspace-chips-area transition-opacity duration-200 ${(hasIR || hasPromptContent) ? 'opacity-0 pointer-events-none select-none' : 'opacity-100'}`}
+                    aria-hidden={Boolean(hasIR || hasPromptContent)} inert={Boolean(hasIR || hasPromptContent) || undefined}>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     {randomChips.map((item,origIdx)=>({ item, c: copy(item.zh, item.en), origIdx })).filter(({origIdx}) => !hiddenChips.includes(origIdx)).map(({ item, c, origIdx }, visibleIdx)=>(
                       <div key={`${item.spec}-${origIdx}`} role="button" tabIndex={0} style={{ '--stagger-index': visibleIdx }}
@@ -1096,13 +1207,13 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                       className="ws-apple-action-btn">{p.label}</button>
                   ))}
                 </div>
-                {(importing || importNotice) && <p role={importNotice?.error ? 'alert' : 'status'} className={`workspace-import-notice ${importNotice?.error ? 'is-error' : ''}`}>{importText}</p>}<div className="workspace-composer-body">
-                  <textarea ref={taRef2} value={input} onChange={e=>setInput(e.target.value)} onKeyDown={handleKeyDown} placeholder={t.placeholder} rows={1} disabled={isProcessing || currentStage >= 2} className="workspace-composer-textarea resize-none outline-none bg-transparent text-slate-800 dark:text-slate-100 placeholder:text-slate-400/90 disabled:cursor-not-allowed"/>
+                {attachmentTray}<div className="workspace-composer-body">
+                  <textarea ref={taRef2} value={input} onChange={e=>setInput(e.target.value)} onKeyDown={handleKeyDown} placeholder={attachedFiles.length > 0 ? copy('可补充额外要求，或直接回车发送附件…', 'Add notes or press Enter to send attached file…') : t.placeholder} rows={1} disabled={isProcessing || currentStage >= 2} className="workspace-composer-textarea resize-none outline-none bg-transparent text-slate-800 dark:text-slate-100 placeholder:text-slate-400/90 disabled:cursor-not-allowed"/>
                   <div className="workspace-composer-toolbar">
                   <button type="button" aria-label={t.importPrompt} title={t.importPrompt} onClick={()=>promptFileRef.current?.click()} disabled={importing || isProcessing || currentStage >= 2} className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 dark:hover:text-slate-200 shrink-0 disabled:opacity-40"><Plus className="w-[18px] h-[18px]"/></button>
 
                   <div className="flex items-center gap-1.5 shrink-0">
-                    {generationMode === 'direct' && input.trim() && !isProcessing && currentStage < 2 && languagePicker}
+                    {generationMode === 'direct' && hasPromptContent && !isProcessing && currentStage < 2 && languagePicker}
                     <ProviderModelPicker lang={lang} onConfigure={onConfigAPI} designFlow disabled={isProcessing || state.simRunning}/>
                     <GenerationModePicker lang={lang} mode={generationMode} onChange={setGenerationMode} disabled={isProcessing || currentStage >= 2}/>
                     <span className="hidden sm:block w-px h-4 bg-slate-200/80 dark:bg-slate-700/80 mx-0.5" aria-hidden="true" />
@@ -1111,7 +1222,7 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                     {isBusy ? (
                       <button type="button" aria-label={copy('暂停运行', 'Pause')} title={copy('暂停运行', 'Pause')} onClick={pauseTask} className="ws-stop-btn"><Square className="w-3.5 h-3.5" fill="currentColor"/></button>
                     ) : (
-                      <button type="button" aria-label={t.send} onClick={handleSend} disabled={!input.trim() || importing || isProcessing || currentStage >= 2} className="ws-send-btn"><Send className="w-4 h-4 -translate-x-[0.5px] translate-y-[0.5px]"/></button>
+                      <button type="button" aria-label={t.send} onClick={handleSend} disabled={!canSend} className="ws-send-btn"><Send className="w-4 h-4 -translate-x-[0.5px] translate-y-[0.5px]"/></button>
                     )}
                   </div>
                   </div>
@@ -1226,7 +1337,7 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
           </div>
         </main>
       </div>
-<input ref={promptFileRef} type="file" accept=".txt,text/plain" hidden onChange={importPrompt} aria-label={copy('提示词文件', 'Prompt file')} />
+<input ref={promptFileRef} type="file" accept=".txt,text/plain" multiple hidden onChange={importPrompt} aria-label={copy('提示词文件', 'Prompt file')} />
       {saveResults.export && (
         <div
           role={saveResults.export.status === 'error' ? 'alert' : 'status'}
