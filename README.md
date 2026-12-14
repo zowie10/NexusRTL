@@ -7,20 +7,26 @@
 <br /><br />
 
 <p>
-  <strong>Structured Hardware IR Compiler &amp; Verification Studio for LLM-Assisted RTL Design</strong>
+  <strong>English</strong> &nbsp;|&nbsp; <a href="README_zh.md">简体中文</a>
 </p>
 
-<p>
-  NexusRTL 在自然语言需求与 RTL 代码之间引入强类型的四维 <code>Hardware IR</code>，通过零 Token 确定性静态门控在代码生成前拦截硬件缺陷，并打通 Verilog-2001 / SystemVerilog 生成与本地仿真验证闭环。
-</p>
+<br />
+
+<h2>See the silicon before a single line of RTL is written.</h2>
 
 <p>
-  <a href="https://github.com/zowie10/NexusRTL/stargazers"><img src="https://img.shields.io/github/stars/zowie10/NexusRTL?style=flat-square&logo=github&labelColor=202124&color=1a73e8" alt="GitHub Stars" /></a>
-  <a href="#license"><img src="https://img.shields.io/badge/License-MIT-1a73e8?style=flat-square&labelColor=202124" alt="MIT License" /></a>
-  <img src="https://img.shields.io/badge/Python-3.10+-202124?style=flat-square&logo=python&logoColor=white&labelColor=3c4043" alt="Python 3.10+" />
-  <img src="https://img.shields.io/badge/React-19-202124?style=flat-square&logo=react&logoColor=8ab4f8&labelColor=3c4043" alt="React 19" />
-  <img src="https://img.shields.io/badge/HDL-Verilog--2001%20%7C%20SV--2012-202124?style=flat-square&labelColor=3c4043" alt="Verilog & SystemVerilog" />
-  <img src="https://img.shields.io/badge/Tests-134%20Passing-188038?style=flat-square&labelColor=202124" alt="Tests" />
+  <sub>A structured <code>Hardware IR</code> compiler &amp; verification studio for LLM-assisted digital IC design.</sub>
+</p>
+
+<br />
+
+<p>
+  <a href="https://github.com/zowie10/NexusRTL/stargazers"><img src="https://img.shields.io/github/stars/zowie10/NexusRTL?style=flat-square&logo=github&labelColor=1d1d1f&color=0071e3" alt="GitHub Stars" /></a>
+  <a href="#license"><img src="https://img.shields.io/badge/License-MIT-0071e3?style=flat-square&labelColor=1d1d1f" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/Python-3.10+-1d1d1f?style=flat-square&logo=python&logoColor=white&labelColor=3a3a3c" alt="Python 3.10+" />
+  <img src="https://img.shields.io/badge/React-19-1d1d1f?style=flat-square&logo=react&logoColor=61dafb&labelColor=3a3a3c" alt="React 19" />
+  <img src="https://img.shields.io/badge/HDL-Verilog--2001%20%7C%20SV--2012-1d1d1f?style=flat-square&labelColor=3a3a3c" alt="Verilog & SystemVerilog" />
+  <img src="https://img.shields.io/badge/Tests-134%20Passing-188038?style=flat-square&labelColor=1d1d1f" alt="Tests" />
 </p>
 
 <p>
@@ -286,5 +292,6 @@ Released under the **MIT License**. Copyright © 2025–2026 **NexusRTL** ([@zow
   <br />
   <img src="frontend/public/LOGO4.png" alt="NexusRTL" width="112" />
   <br /><br />
+  <p><strong>Leave ambiguity to imagination. Deliver determinism to silicon.</strong></p>
   <sub>WeChat Official Account: <strong>NexusRTL</strong></sub>
 </div>
