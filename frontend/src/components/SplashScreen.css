@@ -1,4 +1,5 @@
-.nexus-workspace-page { position: relative; background: #fff; }
+.nexus-workspace-page { position: relative; width: 100%; min-height: 100dvh; background: #fff; }
+.nexus-workspace-content { width: 100%; min-height: 100dvh; }
 .dark .nexus-workspace-page { background: #020617; }
 .nexus-page-loader { position: fixed; inset: 0; background: inherit; z-index: 99; }
 .nexus-workspace-page.is-loading .nexus-workspace-content,
@@ -69,9 +70,48 @@
   background: radial-gradient(ellipse 80% 70% at 50% 42%, #fcfbf8 0%, #f5f3ec 62%, #eeeae0 100%);
   color: #1c1b19;
   font-family: 'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  transition: opacity 520ms cubic-bezier(.22, 1, .36, 1), transform 560ms cubic-bezier(.22, 1, .36, 1), filter 480ms ease, visibility 560ms;
+  transition: opacity 620ms cubic-bezier(.22, 1, .36, 1), transform 660ms cubic-bezier(.22, 1, .36, 1), filter 560ms ease, visibility 660ms;
 }
 .nexus-splash.is-leaving { opacity: 0; transform: scale(1.032); filter: blur(8px); visibility: hidden; }
+
+.nexus-splash-fluted-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  --motion-height: 100%;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.nexus-splash-fluted-bg > .motion-frame,
+.nexus-splash-fluted-bg > .motion-frame > .motion-stage,
+.nexus-splash-fluted-bg > .motion-frame > .bfg-stage {
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  max-height: none !important;
+}
+
+.nexus-splash-readability-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: radial-gradient(
+    ellipse 54% 46% at 50% 48%,
+    rgba(252, 250, 245, 0.72) 0%,
+    rgba(252, 250, 245, 0.36) 52%,
+    rgba(246, 244, 237, 0.08) 100%
+  );
+  pointer-events: none;
+}
+
+.nexus-splash-astrolabe,
+.nexus-splash-frame,
+.nexus-splash-center,
+.nexus-splash-footer {
+  z-index: 2;
+}
 
 .nexus-splash-grid {
   position: absolute; inset: 0;
@@ -201,15 +241,22 @@
 .nexus-splash-footer {
   position: absolute;
   z-index: 2;
-  bottom: clamp(44px, 8.5vh, 84px);
+  bottom: clamp(40px, 8vh, 80px);
   left: 0;
   right: 0;
   margin-inline: auto;
-  width: min(300px, 76vw);
+  width: min(336px, 82vw);
+  padding: 11px 18px 13px;
+  border-radius: 16px;
+  background: rgba(252, 250, 245, 0.58);
+  backdrop-filter: blur(12px) saturate(1.12);
+  -webkit-backdrop-filter: blur(12px) saturate(1.12);
+  border: 1px solid rgba(181, 145, 84, 0.18);
+  box-shadow: 0 10px 28px -14px rgba(56, 42, 20, 0.18);
   display: flex;
   flex-direction: column;
   gap: 10px;
-  animation: nexus-splash-arrive 820ms cubic-bezier(.16,1,.3,1) 300ms both;
+  animation: nexus-splash-arrive 880ms cubic-bezier(.16,1,.3,1) 340ms both;
 }
 
 .nexus-splash-telemetry {
@@ -223,17 +270,18 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  color: #6d665a;
+  color: #2f2b24;
   font-size: 11.5px;
   font-weight: 500;
   letter-spacing: 0.06em;
+  text-shadow: 0 1px 10px rgba(252, 250, 245, 0.9);
 }
 
 .nexus-splash-step-code {
   font-family: 'JetBrains Mono', 'SF Mono', Consolas, monospace;
   font-size: 10.5px;
   font-weight: 600;
-  color: #a68246;
+  color: #8b662c;
 }
 
 .nexus-splash-pct {
@@ -242,6 +290,7 @@
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: #1c1b19;
+  text-shadow: 0 1px 10px rgba(252, 250, 245, 0.9);
 }
 
 .nexus-splash-pulse {

@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react';
 import brandLogo from '../assets/LOGO3.png';
+import { BlueFlutedGlass } from './leibox/blue-fluted-glass/BlueFlutedGlass';
 import './SplashScreen.css';
+
+const SPLASH_FLUTED_OPTIONS = {
+  palette: 'champagne',
+  hideLogo: true,
+  interactive: false,
+};
 
 const BOOT_STEPS = [
   { code: '01', label: '初始化四维 Hardware IR 引擎' },
@@ -15,19 +22,19 @@ export default function SplashScreen({ onDone, ready = false }) {
 
   useEffect(() => {
     const start = performance.now();
-    const duration = 1820;
+    const duration = 2850;
     let rafId;
     const tick = (now) => {
       const progress = Math.min(1, (now - start) / duration);
-      // 电影感前快后缓指数曲线
-      const eased = 1 - Math.pow(1 - progress, 3);
+      // 电影感前快后缓指数曲线（首次启动留足从容呼吸感）
+      const eased = 1 - Math.pow(1 - progress, 2.75);
       setPct(Math.min(98, Math.round(eased * 98)));
       if (progress < 1) {
         rafId = requestAnimationFrame(tick);
       }
     };
     rafId = requestAnimationFrame(tick);
-    const timer = setTimeout(() => setMinimumElapsed(true), 1900);
+    const timer = setTimeout(() => setMinimumElapsed(true), 3050);
     return () => {
       cancelAnimationFrame(rafId);
       clearTimeout(timer);
@@ -36,7 +43,7 @@ export default function SplashScreen({ onDone, ready = false }) {
 
   useEffect(() => {
     if (!leaving) return;
-    const timer = setTimeout(onDone, 520);
+    const timer = setTimeout(onDone, 620);
     return () => clearTimeout(timer);
   }, [leaving, onDone]);
 
@@ -53,8 +60,9 @@ export default function SplashScreen({ onDone, ready = false }) {
       aria-live="polite"
       aria-label={leaving ? '工作区已就绪' : '正在打开工作区'}
     >
-      {/* 极光香槟金光刻背景与精密坐标格 */}
-      <div className="nexus-splash-grid" aria-hidden="true" />
+      {/* LeiBox 棱纹流动折射背景（重绘为 NexusRTL 香槟金 / 象牙硅光配色） */}
+      <BlueFlutedGlass className="nexus-splash-fluted-bg" options={SPLASH_FLUTED_OPTIONS} />
+      <div className="nexus-splash-readability-veil" aria-hidden="true" />
       <div className="nexus-splash-vignette" aria-hidden="true" />
 
       {/* 中心旋转晶圆光刻刻度盘 SVG */}

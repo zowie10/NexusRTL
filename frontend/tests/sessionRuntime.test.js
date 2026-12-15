@@ -183,3 +183,47 @@ test('autosave failure stays in original message with retry bundle and does not 
   assert.equal(attempts, 1);
   await store.flush();
 });
+
+test('pausing NL #1 and starting NL #2 isolates stale cleanup and keeps NL #2 pausable', async () => {
+  const abortedSignals = [];
+  const { store } = harness({
+    fetchImpl: async (_url, options) => new Promise((_resolve, reject) => {
+      options.signal.addEventListener('abort', () => {
+        abortedSignals.push(options.signal);
+        reject(new DOMException('aborted', 'AbortError'));
+      }, { once: true });
+    }),
+  });
+  const a = store.get({ sessionId: 'a' });
+  assert.equal(a.begin(), true);
+  const token1 = a.requestSeq;
+  assert.ok(token1);
+  a.dispatch({ type: 'SET_PROCESSING', payload: true });
+  const req1 = a.fetch('/api/nl-to-ir', { body: JSON.stringify({ message: 'first' }) }).catch(err => err);
+
+  // Pause NL #1
+  assert.equal(a.abort(), true);
+  assert.equal(a.stateRef.current.isProcessing, false);
+  assert.equal(a.isTokenCurrent(token1), false);
+
+  // Immediately submit NL #2
+  assert.equal(a.begin(), true);
+  const token2 = a.requestSeq;
+  assert.ok(token2 && token2 > token1);
+  a.dispatch({ type: 'SET_PROCESSING', payload: true });
+  const req2 = a.fetch('/api/nl-to-ir', { body: JSON.stringify({ message: 'second' }) }).catch(err => err);
+
+  // Stale NL #1 finally cleanup must NOT clobber NL #2
+  await req1;
+  a.dispatch({ type: 'SET_PROCESSING', payload: false, token: token1 });
+  a.end(token1);
+  assert.equal(a.stateRef.current.isProcessing, true);
+  assert.equal(a.isTokenCurrent(token2), true);
+
+  // Pausing NL #2 must work cleanly
+  assert.equal(a.abort(), true);
+  await req2;
+  assert.equal(a.stateRef.current.isProcessing, false);
+  assert.equal(abortedSignals.length, 2);
+  await store.flush();
+});

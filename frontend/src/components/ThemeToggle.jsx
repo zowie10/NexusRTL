@@ -1,42 +1,46 @@
 import { useEffect, useState } from 'react';
-import { Sun, Moon } from 'lucide-react';
+import { GlassThemeToggle } from './liquid-glass/glass-theme-toggle';
 
 /**
- * ThemeToggle — 工业级 Sun/Moon 双模切换按钮
+ * ThemeToggle — LeiBox 昼夜光带切换动画（WebGL 液态玻璃波纹扫屏）
  */
-export default function ThemeToggle() {
-  const [dark, setDark] = useState(() => {
+export default function ThemeToggle({ theme: controlledTheme, onThemeChange, className = '' }) {
+  const [internalTheme, setInternalTheme] = useState(() => {
     if (typeof window !== 'undefined') {
-      return localStorage.getItem('theme') === 'dark';
+      return document.documentElement.classList.contains('dark') || localStorage.getItem('theme') === 'dark'
+        ? 'dark'
+        : 'light';
     }
-    return false;
+    return 'light';
   });
 
+  const activeTheme = controlledTheme === 'dark' || controlledTheme === 'light'
+    ? controlledTheme
+    : internalTheme;
+
   useEffect(() => {
+    if (controlledTheme !== undefined) return;
     const root = document.documentElement;
-    if (dark) {
+    if (internalTheme === 'dark') {
       root.classList.add('dark');
       localStorage.setItem('theme', 'dark');
     } else {
       root.classList.remove('dark');
       localStorage.setItem('theme', 'light');
     }
-  }, [dark]);
+  }, [controlledTheme, internalTheme]);
 
   return (
-    <button
-      onClick={() => setDark(!dark)}
-      className="relative w-10 h-10 rounded-xl flex items-center justify-center
-                 bg-nexus-800 border border-nexus-700 hover:border-nexus-600
-                 text-nexus-400 hover:text-nexus-200
-                 transition-all duration-300"
-      title={dark ? '切换到白天模式' : '切换到夜间模式'}
-    >
-      {dark ? (
-        <Moon className="w-5 h-5 text-accent-blue" />
-      ) : (
-        <Sun className="w-5 h-5 text-amber-500" />
-      )}
-    </button>
+    <GlassThemeToggle
+      theme={activeTheme}
+      className={className}
+      onThemeChange={next => {
+        if (onThemeChange) {
+          onThemeChange(next);
+        } else {
+          setInternalTheme(next);
+        }
+      }}
+    />
   );
 }

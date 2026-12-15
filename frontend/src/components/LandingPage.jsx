@@ -1,10 +1,12 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
+import { GlassTabs } from './liquid-glass/glass-tabs';
+import { AccountBurn } from './leibox/account-burn/AccountBurn';
+import ThemeToggle from './ThemeToggle';
 import {
   GitBranch, BookOpen, Rocket, Menu, X, Globe, Copy, Check,
   ChevronDown, ArrowRight, ArrowUpRight, Layers, ShieldCheck, Cpu, Activity, Sparkles,
   FileCode2, CheckCircle2, AlertTriangle, Terminal, Wand2
 } from 'lucide-react';
-import ModelStatus from './ModelStatus';
 import './LandingPage.css';
 
 const CLONE_TABS = [
@@ -140,7 +142,8 @@ const i18n = {
   },
 };
 
-export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs, isAuthenticated, modelName, lang = 'zh', onLanguage }) {
+export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs, isAuthenticated, modelName, lang = 'zh', onLanguage, theme = 'system', onThemeChange }) {
+  const isDark = theme === 'dark' || (theme === 'system' && typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [hoverCharIdx, setHoverCharIdx] = useState(null);
   const [showTip, setShowTip] = useState(false);
@@ -168,6 +171,10 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
   const fieldCanvasRef = useRef(null);
   const cursorCoreRef = useRef(null);
   const cursorRingRef = useRef(null);
+  const [burnResetKey, setBurnResetKey] = useState(0);
+  const startHandlerRef = useRef(null);
+  const docsHandlerRef = useRef(onDocs);
+  docsHandlerRef.current = onDocs;
 
   const toggleLang = () => onLanguage(lang === 'zh' ? 'en' : 'zh');
   const activeClone = CLONE_TABS[cloneIdx];
@@ -305,14 +312,20 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
       cursorRingRef.current?.classList.toggle('is-invert-action', isInvertAction);
     };
 
-    const syncCursorTarget = (target) => {
-      if (target?.closest?.('.lp-closing')) {
-        if (target?.closest?.('a, button')) {
+    const syncCursorTarget = (target, path) => {
+      const inClosing = Boolean(target?.closest?.('.lp-closing'));
+      const burningActive = Boolean(closingRef.current?.classList.contains('is-burning-active'));
+      const hitButton = Boolean(
+        target?.closest?.('a, button')
+        || (Array.isArray(path) && path.some(node => node instanceof Element && node.matches?.('a, button')))
+      );
+      if (inClosing && !burningActive) {
+        if (hitButton) {
           setCursorMode('invert-action');
         } else {
           setCursorMode('invert');
         }
-      } else if (target?.closest?.('a, button, [role="tab"], .lp-command-bar')) {
+      } else if (hitButton || target?.closest?.('[role="tab"], .lp-command-bar')) {
         setCursorMode('action');
       } else if (target?.closest?.('.lp-showcase-card, .lp-pipeline-card')) {
         setCursorMode('card');
@@ -340,7 +353,7 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
         if (cursorRingRef.current) {
           cursorRingRef.current.classList.add('is-visible');
         }
-        syncCursorTarget(e.target);
+        syncCursorTarget(e.target, e.composedPath?.());
       }
 
       const heroRect = heroRef.current?.getBoundingClientRect();
@@ -402,14 +415,15 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
     window.addEventListener('scroll', onScrollCursor, { passive: true });
 
     // 绘制单颗硅晶圆裸片内部精密微蚀刻（Apple Silicon 裸片微距光影质感：直交建筑分区 + SRAM 微栅纹理 + 状态微光点）
-    const drawDieEtching = (cell, alpha, isClock) => {
+    const drawDieEtching = (cell, alpha, isClock, dark) => {
       const { x, y, variant } = cell;
       const pad = 7;
       const iw = DIE_W - pad * 2;
       const ih = DIE_H - pad * 2;
-      const lineTint = isClock ? `rgba(154, 110, 44, ${(0.28 * alpha).toFixed(3)})` : `rgba(20, 20, 19, ${(0.2 * alpha).toFixed(3)})`;
-      const fillTint = isClock ? `rgba(184, 140, 68, ${(0.085 * alpha).toFixed(3)})` : `rgba(20, 20, 19, ${(0.036 * alpha).toFixed(3)})`;
-      const finTint = isClock ? `rgba(176, 132, 62, ${(0.14 * alpha).toFixed(3)})` : `rgba(20, 20, 19, ${(0.075 * alpha).toFixed(3)})`;
+      const inkRgb = dark ? '226, 232, 240' : '20, 20, 19';
+      const lineTint = isClock ? `rgba(217, 169, 92, ${(0.32 * alpha).toFixed(3)})` : `rgba(${inkRgb}, ${((dark ? 0.24 : 0.2) * alpha).toFixed(3)})`;
+      const fillTint = isClock ? `rgba(212, 174, 106, ${(0.1 * alpha).toFixed(3)})` : `rgba(${inkRgb}, ${((dark ? 0.05 : 0.036) * alpha).toFixed(3)})`;
+      const finTint = isClock ? `rgba(212, 174, 106, ${(0.18 * alpha).toFixed(3)})` : `rgba(${inkRgb}, ${((dark ? 0.1 : 0.075) * alpha).toFixed(3)})`;
 
       ctx.strokeStyle = lineTint;
       ctx.fillStyle = fillTint;
@@ -497,7 +511,11 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
         cursorRingRef.current.style.transform = `translate3d(${ringPos.x.toFixed(1)}px, ${ringPos.y.toFixed(1)}px, 0)`;
 
         if (closingRef.current) {
-          const targetR = invertState.active
+          const isBurning = closingRef.current.classList.contains('is-burning-active');
+          if (isBurning && invertState.active) {
+            setCursorMode('action');
+          }
+          const targetR = (!isBurning && invertState.active)
             ? (invertState.down ? 50 : invertState.action ? 78 : 66)
             : 0;
           invertState.r += (targetR - invertState.r) * 0.22;
@@ -630,16 +648,17 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
           if (cell.clockFlash < 0.006) cell.clockFlash = 0;
         }
 
+        const dark = document.documentElement.classList.contains('dark');
         const active = Math.min(1, Math.max(cell.energy, cell.clockFlash));
         const isClock = cell.clockFlash > cell.energy * 0.85;
         const breath = (Math.sin(cell.c * 0.42 + cell.r * 0.31 - time * 0.9) + 1) * 0.5;
-        const baseAlpha = (0.03 + breath * 0.02) * edgeMask * safeZone;
+        const baseAlpha = ((dark ? 0.045 : 0.03) + breath * 0.025) * edgeMask * safeZone;
 
         // 裸片外框（极克制建筑线 → 显影后精准浮现）
-        const borderAlpha = baseAlpha + active * 0.25 * edgeMask * (0.52 + safeZone * 0.48);
+        const borderAlpha = baseAlpha + active * (dark ? 0.3 : 0.25) * edgeMask * (0.52 + safeZone * 0.48);
         ctx.strokeStyle = isClock
-          ? `rgba(176, 132, 62, ${borderAlpha.toFixed(3)})`
-          : `rgba(20, 20, 19, ${borderAlpha.toFixed(3)})`;
+          ? `rgba(${dark ? '217, 169, 92' : '176, 132, 62'}, ${borderAlpha.toFixed(3)})`
+          : `rgba(${dark ? '226, 232, 240' : '20, 20, 19'}, ${borderAlpha.toFixed(3)})`;
         ctx.lineWidth = active > 0.25 ? 0.95 : 0.65;
         ctx.strokeRect(cell.x + 0.5, cell.y + 0.5, DIE_W - 1, DIE_H - 1);
 
@@ -653,7 +672,17 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
             : 0;
           const sheen = ctx.createLinearGradient(cell.x, cell.y, cell.x + DIE_W, cell.y + DIE_H);
           const stopMid = Math.max(0.15, Math.min(0.85, 0.5 + sheenOffset));
-          if (isClock) {
+          if (dark) {
+            if (isClock) {
+              sheen.addColorStop(0, `rgba(251, 191, 36, ${(vis * 0.16).toFixed(3)})`);
+              sheen.addColorStop(stopMid, `rgba(212, 174, 106, ${(vis * 0.1).toFixed(3)})`);
+              sheen.addColorStop(1, `rgba(56, 189, 248, ${(vis * 0.08).toFixed(3)})`);
+            } else {
+              sheen.addColorStop(0, `rgba(255, 255, 255, ${(vis * 0.11).toFixed(3)})`);
+              sheen.addColorStop(stopMid, `rgba(56, 189, 248, ${(vis * 0.12).toFixed(3)})`);
+              sheen.addColorStop(1, `rgba(148, 163, 184, ${(vis * 0.06).toFixed(3)})`);
+            }
+          } else if (isClock) {
             sheen.addColorStop(0, `rgba(255, 252, 244, ${(vis * 0.68).toFixed(3)})`);
             sheen.addColorStop(stopMid, `rgba(212, 174, 106, ${(vis * 0.16).toFixed(3)})`);
             sheen.addColorStop(1, `rgba(255, 255, 255, ${(vis * 0.35).toFixed(3)})`);
@@ -666,10 +695,10 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
           ctx.fillRect(cell.x + 1, cell.y + 1, DIE_W - 2, DIE_H - 2);
 
           // 内部架构微蚀刻与 FinFET 栅格纹理
-          drawDieEtching(cell, vis, isClock);
+          drawDieEtching(cell, vis, isClock, dark);
 
           // 顶部 1px 玻璃镜面高光棱边
-          ctx.strokeStyle = `rgba(255, 255, 255, ${(vis * 0.85).toFixed(3)})`;
+          ctx.strokeStyle = `rgba(255, 255, 255, ${(vis * (dark ? 0.35 : 0.85)).toFixed(3)})`;
           ctx.lineWidth = 0.9;
           ctx.beginPath();
           ctx.moveTo(cell.x + 2, cell.y + 1.5);
@@ -729,6 +758,35 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
     }
     onEnterApp?.();
   };
+  startHandlerRef.current = handleStart;
+
+  const burnOptions = useMemo(() => ({
+    launchOnly: true,
+    theme: 'obsidian',
+    height: 340,
+    holdDuration: 1.5,
+    burnDuration: 2.25,
+    eyebrow: '',
+    title: t.closingTitle,
+    subtitle: t.closingDesc,
+    buttonLabel: lang === 'en' ? 'Hold to Launch' : '长按进入工作区',
+    hintLabel: lang === 'en' ? 'Hold 1.5s to ignite transition' : '长按 1.5 秒点燃火焰转场进入工作区',
+    docsLabel: t.docs,
+    ignitingLabel: lang === 'en' ? 'Launching Workspace…' : '正在进入工作区…',
+    onPhaseChange: (phase) => {
+      closingRef.current?.classList.toggle('is-burning-active', phase !== 'idle');
+    },
+    onDocs: () => docsHandlerRef.current?.(),
+    onComplete: () => {
+      startHandlerRef.current?.();
+      if (!isAuthenticated) {
+        setTimeout(() => {
+          closingRef.current?.classList.remove('is-burning-active');
+          setBurnResetKey(k => k + 1);
+        }, 280);
+      }
+    },
+  }), [lang, t.closingTitle, t.closingDesc, t.docs, isAuthenticated]);
 
   const copyCloneCommand = async () => {
     try {
@@ -812,6 +870,7 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
             <Globe className="w-3.5 h-3.5" />
             <span>{t.langLabel}</span>
           </button>
+          <ThemeToggle theme={isDark ? 'dark' : 'light'} onThemeChange={next => onThemeChange?.(next)} />
         </div>
 
         {/* 移动端菜单按钮 */}
@@ -895,27 +954,19 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
 
         <p className="lp-hero-subtitle lp-serif">{t.subtitle}</p>
 
-        {/* GitHub Clone 快捷命令栏（滑动胶囊滑块 + 一键复制） */}
+        {/* GitHub Clone 快捷命令栏（LeiBox 液态玻璃分段标签 + 一键复制） */}
         <div className="lp-command-wrap">
-          <div className="lp-segment" role="tablist" aria-label="GitHub clone protocol">
-            <span
-              className="lp-segment-thumb"
-              style={{ transform: `translateX(${cloneIdx * 100}%)` }}
-              aria-hidden="true"
-            />
-            {CLONE_TABS.map((item, idx) => (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={cloneIdx === idx}
-                className={`lp-segment-btn ${cloneIdx === idx ? 'is-active' : ''}`}
-                onClick={() => { setCloneIdx(idx); setCopiedCmd(false); }}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
+          <GlassTabs
+            aria-label="GitHub clone protocol"
+            size="md"
+            value={activeClone.id}
+            onValueChange={nextId => {
+              const nextIdx = CLONE_TABS.findIndex(item => item.id === nextId);
+              if (nextIdx >= 0) { setCloneIdx(nextIdx); setCopiedCmd(false); }
+            }}
+            options={CLONE_TABS.map(item => ({ value: item.id, label: item.label }))}
+            className="shadow-sm backdrop-blur-md border border-black/[0.08] dark:border-white/[0.12]"
+          />
 
           <div className="lp-command-bar">
             <span className="lp-command-prefix lp-mono">&gt;_</span>
@@ -1433,10 +1484,13 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
         </div>
       </section>
 
-      {/* ── Section 3: Closing CTA Banner (含黑白反色光学 X-Ray 透视芯片底层架构) ── */}
+      {/* ── Section 3: Closing CTA Banner (黑白反色光学 X-Ray 透视芯片底层架构 + LeiBox 长按燃烧转场融合) ── */}
       <section className="lp-section pt-4 pb-20">
-        <div ref={closingRef} className="lp-closing lp-reveal">
-          {/* 仅在黑白反色光学透镜圆孔内显影的隐藏芯片版图 UI（纯白线条经 difference 混色自动反转为锐利纯黑蓝图） */}
+        <div
+          ref={closingRef}
+          className="lp-closing lp-closing-burn lp-reveal"
+        >
+          {/* 悬停时在黑白反色光学透镜圆孔内显影的隐藏芯片版图 UI（开始长按点火后自动淡出，让位于 WebGL2 流体火焰） */}
           <div className="lp-closing-xray" aria-hidden="true">
             <svg viewBox="0 0 1120 320" preserveAspectRatio="xMidYMid slice" className="w-full h-full">
               <defs>
@@ -1464,7 +1518,6 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
               <g transform="translate(54, 72)">
                 <rect x="0" y="0" width="224" height="174" rx="12" fill="none" stroke="#ffffff" strokeWidth="1.6" />
                 <rect x="10" y="10" width="204" height="154" rx="7" fill="none" stroke="rgba(255,255,255,0.45)" strokeWidth="1" strokeDasharray="4 3" />
-                {/* 芯片四边金属引脚 */}
                 {[28, 52, 76, 100, 124, 148, 172, 196].map(px => (
                   <g key={px} stroke="#ffffff" strokeWidth="1.5">
                     <line x1={px} y1="-10" x2={px} y2="0" />
@@ -1478,7 +1531,6 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
                   </g>
                 ))}
                 <text x="22" y="32" fill="#ffffff" fontFamily="JetBrains Mono, monospace" fontSize="11" fontWeight="700">IC_01 · 4D_IR_CORE</text>
-                {/* 内部寄存器切片与位宽矩阵 */}
                 <rect x="22" y="44" width="180" height="24" rx="4" fill="none" stroke="rgba(255,255,255,0.75)" strokeWidth="1.1" />
                 <text x="30" y="60" fill="rgba(255,255,255,0.9)" fontFamily="JetBrains Mono, monospace" fontSize="9.5">IFACE [31:0] · CLK / RST</text>
                 <rect x="22" y="76" width="180" height="24" rx="4" fill="none" stroke="rgba(255,255,255,0.75)" strokeWidth="1.1" />
@@ -1488,7 +1540,7 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
                 <text x="22" y="152" fill="rgba(255,255,255,0.72)" fontFamily="JetBrains Mono, monospace" fontSize="9">SYNC: OK · EXPORT: PNG/JSON</text>
               </g>
 
-              {/* 中央隐藏晶圆微刻光刻环与总线分支（扫过标题与按钮正中时也能透视到芯片细节） */}
+              {/* 中央隐藏晶圆微刻光刻环与总线分支 */}
               <g transform="translate(560, 160)" fill="none" stroke="rgba(255,255,255,0.34)">
                 <circle r="118" strokeWidth="1" strokeDasharray="16 10 4 10" />
                 <circle r="86" strokeWidth="0.9" strokeDasharray="3 7" />
@@ -1534,7 +1586,6 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
                   </g>
                 ))}
                 <text x="22" y="32" fill="#ffffff" fontFamily="JetBrains Mono, monospace" fontSize="11" fontWeight="700">IC_02 · SV_SIM_LOOP</text>
-                {/* 内嵌逻辑分析仪数字波形 */}
                 <g fill="none" stroke="#ffffff" strokeWidth="1.35">
                   <path d="M 22 64 H 38 V 48 H 54 V 64 H 70 V 48 H 86 V 64 H 102 V 48 H 118 V 64 H 134 V 48 H 150 V 64 H 166 V 48 H 182 V 64 H 200" />
                   <path d="M 22 92 H 58 L 66 80 H 146 L 154 92 L 146 104 H 66 L 58 92 Z" strokeWidth="1.2" />
@@ -1546,28 +1597,11 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
             </svg>
           </div>
 
-          <h2 className="text-2xl md:text-4xl font-semibold tracking-tight mb-3 relative z-10">{t.closingTitle}</h2>
-          <p className="text-sm md:text-base text-white/70 max-w-xl mx-auto mb-8 leading-relaxed relative z-10">{t.closingDesc}</p>
-          <div className="flex flex-wrap items-center justify-center gap-3.5 relative z-10">
-            <button
-              type="button"
-              onClick={handleStart}
-              className="lp-closing-btn"
-              onMouseMove={handleMagneticMove}
-              onMouseLeave={handleMagneticLeave}
-            >
-              <Rocket className="w-4 h-4" />
-              <span>{t.closingCta}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onDocs?.()}
-              className="inline-flex items-center justify-center gap-2 h-[46px] px-6 rounded-full border border-white/20 text-white/90 text-sm font-medium hover:bg-white/10 transition-colors"
-            >
-              <BookOpen className="w-4 h-4" />
-              <span>{t.docs}</span>
-            </button>
-          </div>
+          <AccountBurn
+            key={burnResetKey}
+            className="lp-closing-burn-frame"
+            options={burnOptions}
+          />
         </div>
       </section>
 
@@ -1583,8 +1617,6 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
           </div>
         </div>
       </footer>
-
-      <ModelStatus isAuthenticated={isAuthenticated} modelName={modelName} />
 
       {showTip && (
         <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-[100] px-6 py-3 bg-white/85 backdrop-blur-xl border border-black/10 rounded-full shadow-lg text-sm text-[#141413] font-medium">

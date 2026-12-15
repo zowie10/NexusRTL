@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { designSnapshot, restoredDesign, newSession, resolveActiveSession, orderSessionsByRecentUse, hasDesignChanges, sessionWithUsageName } from '../src/data/designSessions.js';
+import { designSnapshot, restoredDesign, newSession, resolveActiveSession, orderSessionsByRecentUse, hasDesignChanges, sessionWithUsageName, sessionConversationTitle } from '../src/data/designSessions.js';
 
 test('recent use sorts descending after persistence and supports old session timestamps', () => {
   const rows = [{ sessionId: 'old', snapshot: { messages: [{ timestamp: 10 }, { timestamp: 30 }] } }, { sessionId: 'new', lastUsedAt: 50 }, { sessionId: 'empty' }];
@@ -50,4 +50,18 @@ test('valid same-revision verdict and independent design artifacts survive resto
   assert.equal(restoredDesign(base, designSnapshot(b)).workspaceUI.input, 'draft B');
   assert.equal(restoredDesign(base, designSnapshot(a)).rtlCode, 'module A;');
   assert.notEqual(newSession({ name: 'same', path: 'same' }).sessionId, newSession({ name: 'same', path: 'same' }).sessionId);
+});
+test('sidebar conversation title updates to latest NL when user pauses and sends a new spec', () => {
+  const row = {
+    sessionId: 's1',
+    snapshot: {
+      nlInput: '请生成一个名为 fsm_cancel_demo 的有限状态机',
+      messages: [
+        { role: 'user', content: '设计一个异步FIFO，深度16，宽度8位' },
+        { role: 'system', kind: 'progress', status: 'cancelled', content: '已暂停提取硬件 IR' },
+        { role: 'user', content: '请生成一个名为 fsm_cancel_demo 的有限状态机' },
+      ],
+    },
+  };
+  assert.equal(sessionConversationTitle(row, 'zh'), '请生成一个名为 fsm_cancel_demo 的有…');
 });

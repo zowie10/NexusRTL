@@ -1,8 +1,16 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Home, Settings, X, SlidersHorizontal, Palette, Cpu, Bell, Volume2, FolderOpen, Check, Sun, Moon, Monitor, ChevronUp, Trash2, RotateCcw, MessageSquare } from 'lucide-react';
+import { Home, Settings, X, SlidersHorizontal, Palette, Cpu, Bell, Volume2, FolderOpen, Check, Sun, Moon, Monitor, MoreHorizontal, Trash2, RotateCcw, MessageSquare } from 'lucide-react';
 import { SettingsModelsPane } from './AuthModal';
 import GlassSelect from './GlassSelect';
+import {
+  GlassDropdownMenu,
+  GlassDropdownMenuContent,
+  GlassDropdownMenuItem,
+  GlassDropdownMenuSeparator,
+  GlassDropdownMenuTrigger,
+} from './liquid-glass/glass-dropdown-menu';
+import { turnGlassTheme, warmThemeSweep } from '../lib/liquid-glass/theme-turn';
 import { useNexus } from '../context/NexusContext';
 import { formatRelativeTime, sessionConversationTitle, sessionUsedAt } from '../data/designSessions';
 import { storageRequest } from '../data/sessionStorage';
@@ -354,7 +362,7 @@ export function SettingsModal({ initialTab = 'general', lang, onLanguage, theme,
                 <label htmlFor={`${id}-language`}>{zh ? '界面语言' : 'Language'}</label>
                 <p className="ws-settings-hint">{zh ? '切换工作区与提示文案的显示语言。' : 'Choose the display language for the workspace.'}</p>
               </div>
-              <GlassSelect id={`${id}-language`} label={zh ? '语言' : 'Language'} value={lang} onChange={onLanguage} options={[{ value: 'zh', label: '简体中文' }, { value: 'en', label: 'English' }]} />
+              <GlassSelect plain id={`${id}-language`} label={zh ? '语言' : 'Language'} value={lang} onChange={onLanguage} options={[{ value: 'zh', label: '简体中文' }, { value: 'en', label: 'English' }]} />
             </div>
           </div>
           <StorageSettings zh={zh} {...storage} />
@@ -370,7 +378,25 @@ export function SettingsModal({ initialTab = 'general', lang, onLanguage, theme,
               {themeCards.map(({ value, label, desc, Icon }) => {
                 const active = theme === value;
                 return (
-                  <button key={value} type="button" role="radio" aria-checked={active} onClick={() => onTheme(value)} className={`ws-theme-card ${active ? 'is-active' : ''}`}>
+                  <button
+                    key={value}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onPointerEnter={() => warmThemeSweep()}
+                    onClick={event => {
+                      const nextResolved = value === 'system'
+                        ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+                        : value;
+                      const currentDark = document.documentElement.classList.contains('dark');
+                      if ((nextResolved === 'dark') !== currentDark) {
+                        turnGlassTheme(nextResolved, event.currentTarget, () => onTheme(value));
+                      } else {
+                        onTheme(value);
+                      }
+                    }}
+                    className={`ws-theme-card ${active ? 'is-active' : ''}`}
+                  >
                     <span className="ws-theme-card-icon"><Icon size={16} /></span>
                     <span className="ws-theme-card-label">{label}</span>
                     <span className="ws-theme-card-desc">{desc}</span>
@@ -390,83 +416,44 @@ export function SettingsModal({ initialTab = 'general', lang, onLanguage, theme,
 }
 
 export default function WorkspaceSettings({ expanded = false, onHome, lang, onOpenSettings }) {
-  const id = useId();
-  const popup = useRef(null);
-  const trigger = useRef(null);
-  const [open, setOpen] = useState(false);
   const zh = lang === 'zh';
 
-  function positionPopover(target) {
-    if (!target || !popup.current) return;
-    const rect = target.getBoundingClientRect();
-    const menuWidth = expanded ? Math.max(rect.width, 212) : 204;
-    const clampedWidth = Math.min(menuWidth, window.innerWidth - 24);
-    const maxLeft = Math.max(9, window.innerWidth - clampedWidth - 12);
-    popup.current.style.width = `${clampedWidth}px`;
-    popup.current.style.left = `${Math.max(9, Math.min(rect.left, maxLeft))}px`;
-    popup.current.style.bottom = `${window.innerHeight - rect.top + 8}px`;
-  }
-
-  function openSettings() {
-    popup.current?.hidePopover();
-    onOpenSettings('general');
-  }
-
-  return <>
-    <button
-      ref={trigger}
-      type="button"
-      className={`workspace-settings-trigger ${expanded ? 'is-expanded' : 'is-collapsed'}`}
-      aria-label={zh ? '工作区菜单' : 'Workspace menu'}
-      title={expanded ? undefined : (zh ? '设置' : 'Settings')}
-      aria-expanded={open}
-      aria-controls={id}
-      popoverTarget={id}
-      onClick={event => positionPopover(event.currentTarget)}
-    >
-      <span className="ws-settings-trigger-slot">
-        <span className="ws-settings-trigger-icon"><Settings size={15} /></span>
-      </span>
-      <span className="ws-settings-trigger-label ws-sidebar-label" aria-hidden={!expanded}>{zh ? '设置' : 'Settings'}</span>
-      <span className="ws-settings-trigger-tail" aria-hidden={!expanded}>
-        <ChevronUp size={14} className="ws-settings-trigger-chevron" />
-      </span>
-    </button>
-    <div
-      ref={popup}
-      id={id}
-      popover="auto"
-      role="menu"
-      aria-label={zh ? '工作区菜单' : 'Workspace menu'}
-      onToggle={event => {
-        const nextOpen = event.newState === 'open';
-        if (nextOpen) positionPopover(trigger.current);
-        setOpen(nextOpen);
-      }}
-      className="ws-settings-popover"
-    >
-      <div className="ws-settings-popover-list">
-        <button
-          type="button"
-          role="menuitem"
-          className="ws-settings-popover-item"
-          aria-haspopup="dialog"
-          onClick={openSettings}
-        >
-          <span className="ws-settings-popover-icon"><SlidersHorizontal size={14} /></span>
-          <span className="ws-settings-popover-text">{zh ? '偏好设置' : 'Preferences'}</span>
-        </button>
-        <div className="ws-settings-popover-sep" role="separator" />
-        <button
-          type="button"
-          role="menuitem"
-          className="ws-settings-popover-item"
-          onClick={() => { popup.current?.hidePopover(); onHome(); }}
-        >
-          <span className="ws-settings-popover-icon"><Home size={14} /></span>
-          <span className="ws-settings-popover-text">{zh ? '返回主页' : 'Back to home'}</span>
-        </button>
-      </div>
-    </div>
-  </>;
+  return (
+    <GlassDropdownMenu from="bottom">
+      <GlassDropdownMenuTrigger
+        className={expanded ? '!w-full !h-10 !justify-between !px-3.5 !rounded-2xl' : '!w-10 !h-10 !p-0 !rounded-full !justify-center'}
+        aria-label={zh ? '工作区菜单' : 'Workspace menu'}
+        title={expanded ? undefined : (zh ? '设置' : 'Settings')}
+      >
+        {expanded ? (
+          <>
+            <span className="inline-flex items-center gap-2.5 min-w-0">
+              <Settings size={15} className="shrink-0 opacity-85" />
+              <span className="truncate text-[13px] font-medium">{zh ? '设置' : 'Settings'}</span>
+            </span>
+            <MoreHorizontal size={15} className="ml-auto shrink-0 opacity-45" aria-hidden="true" />
+          </>
+        ) : (
+          <Settings size={16} aria-hidden="true" />
+        )}
+      </GlassDropdownMenuTrigger>
+      <GlassDropdownMenuContent
+        side="top"
+        align="start"
+        sideOffset={12}
+        className="min-w-[208px]"
+        aria-label={zh ? '工作区菜单' : 'Workspace menu'}
+      >
+        <GlassDropdownMenuItem onSelect={() => onOpenSettings('general')}>
+          <SlidersHorizontal size={15} />
+          <span>{zh ? '偏好设置' : 'Preferences'}</span>
+        </GlassDropdownMenuItem>
+        <GlassDropdownMenuSeparator />
+        <GlassDropdownMenuItem onSelect={() => onHome?.()}>
+          <Home size={15} />
+          <span>{zh ? '返回主页' : 'Back to home'}</span>
+        </GlassDropdownMenuItem>
+      </GlassDropdownMenuContent>
+    </GlassDropdownMenu>
+  );
 }

@@ -56,10 +56,13 @@ export function createSessionRuntimeStore({ baseState, globalConfig, persist, sa
     let runtime = runtimes.get(row.sessionId);
     if (!runtime) {
       runtime = { sessionId: row.sessionId, stateRef: { current: restoredDesign({ ...baseState, ...config }, row.snapshot || {}) },
+        requestSeq: 0,
         requestLock: { current: false }, controllers: { current: new Set() }, saveDestination: { current: null }, savedEvents: new Set(), savedDestinations: new Map(), pendingSaves: new Set(), taskStatus: row.taskStatus?.status === 'running' ? { status: 'interrupted', label: '请求已中断，请重新执行' } : row.taskStatus };
       runtime.isCurrent = () => alive(runtime);
+      runtime.isTokenCurrent = token => alive(runtime) && runtime.requestSeq === token;
       runtime.dispatch = action => {
         if (!alive(runtime)) return;
+        if (action.token !== undefined && action.token !== runtime.requestSeq) return;
         const previous = runtime.stateRef.current;
         runtime.stateRef.current = nexusReducer(previous, action);
         if (hasDesignChanges(previous, runtime.stateRef.current)) rows = rows.map(item => item.sessionId === runtime.sessionId ? sessionWithUsageName({ ...item, lastUsedAt: Date.now() }) : item);
@@ -84,6 +87,7 @@ export function createSessionRuntimeStore({ baseState, globalConfig, persist, sa
       runtime.begin = () => {
         const state = runtime.stateRef.current;
         if (!alive(runtime) || runtime.requestLock.current || state.isProcessing || state.simRunning) return false;
+        runtime.requestSeq += 1;
         runtime.requestLock.current = true;
         runtime.requestStart = state.messages.length;
         runtime.taskStatus = { status: 'running', label: '正在生成' };
@@ -118,6 +122,7 @@ export function createSessionRuntimeStore({ baseState, globalConfig, persist, sa
         for (const controller of pending) {
           try { controller.abort(); } catch { /* ignore */ }
         }
+        runtime.requestSeq += 1;
         runtime.requestLock.current = false;
         runtime.taskStatus = { status: 'interrupted', label: '已暂停，可继续运行' };
         for (const msg of state.messages || []) {
@@ -129,7 +134,12 @@ export function createSessionRuntimeStore({ baseState, globalConfig, persist, sa
         runtime.dispatch({ type: 'SET_PROCESSING', payload: false });
         return true;
       };
-      runtime.end = () => { runtime.requestLock.current = false; runtime.controllers.current.clear(); runtime.dispatch({ type: 'SET_PROCESSING', payload: false }); };
+      runtime.end = token => {
+        if (token !== undefined && token !== runtime.requestSeq) return;
+        runtime.requestLock.current = false;
+        runtime.controllers.current.clear();
+        runtime.dispatch({ type: 'SET_PROCESSING', payload: false });
+      };
       runtimes.set(row.sessionId, runtime);
     }
     return runtime;

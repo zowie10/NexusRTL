@@ -96,12 +96,22 @@ export function formatRelativeTime(timestamp, lang = 'zh') {
 }
 export function sessionConversationTitle(row, lang = 'zh', { siblingCount = 1 } = {}) {
   if (row.customName) return row.customName;
-  const userMsg = (row.snapshot?.messages || []).find(
-    m => m && (m.role === 'user' || m.kind === 'user') && typeof (m.content || m.text) === 'string' && (m.content || m.text).trim()
-  );
+  const messages = row.snapshot?.messages || [];
+  let userMsg = null;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const m = messages[i];
+    if (m && (m.role === 'user' || m.kind === 'user') && typeof (m.content || m.text) === 'string' && (m.content || m.text).trim()) {
+      userMsg = m;
+      break;
+    }
+  }
   if (userMsg) {
     const raw = (userMsg.content || userMsg.text).trim().replace(/\s+/g, ' ');
     return raw.length > 26 ? `${raw.slice(0, 26)}…` : raw;
+  }
+  const nlText = typeof row.snapshot?.nlInput === 'string' ? row.snapshot.nlInput.trim().replace(/\s+/g, ' ') : '';
+  if (nlText) {
+    return nlText.length > 26 ? `${nlText.slice(0, 26)}…` : nlText;
   }
   const modName = row.snapshot?.moduleName?.trim();
   if (modName && modName !== 'untitled_module') return modName;

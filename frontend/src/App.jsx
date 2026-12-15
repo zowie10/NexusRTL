@@ -159,7 +159,7 @@ function AppContent() {
           </div>
         ) : null}
         <div className="nexus-workspace-content" inert={isBooting || skeletonDelay}>
-          <Workspace lang={lang} theme={theme} storageConfig={storageConfig} storageError={storageError} onOpenSettings={(tab = 'general') => setSettingsTab(typeof tab === 'string' ? tab : 'general')} onConfigAPI={openModels} onHome={() => setPage('landing')} onReady={markWorkspaceReady} />
+          <Workspace lang={lang} theme={theme} onThemeChange={setTheme} storageConfig={storageConfig} storageError={storageError} onOpenSettings={(tab = 'general') => setSettingsTab(typeof tab === 'string' ? tab : 'general')} onConfigAPI={openModels} onHome={() => setPage('landing')} onReady={markWorkspaceReady} />
           <DegradeDialog />
         </div>
         {isBooting ? <div className="nexus-page-loader" aria-hidden="true" /> : settings}
@@ -179,6 +179,8 @@ function AppContent() {
           onConfigAPI={openModels}
           lang={lang}
           onLanguage={setLang}
+          theme={theme}
+          onThemeChange={setTheme}
           onContact={() => setPage('contact')}
           onDocs={() => setPage('docs')}
           isAuthenticated={hasProviderConfig}

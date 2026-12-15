@@ -1,0 +1,20 @@
+import type { MotionOptions, MotionController } from "./motion-runtime";
+export type AccountBurnOptions = MotionOptions & {
+  state?: "delete" | "signin";
+  theme?: "light" | "obsidian";
+  holdDuration?: number;
+  burnDuration?: number;
+  launchOnly?: boolean;
+  eyebrow?: string;
+  title?: string;
+  subtitle?: string;
+  buttonLabel?: string;
+  hintLabel?: string;
+  docsLabel?: string;
+  ignitingLabel?: string;
+  onStateChange?: (state: "delete" | "signin") => void;
+  onPhaseChange?: (phase: "idle" | "holding" | "burning") => void;
+  onComplete?: () => void;
+  onDocs?: () => void;
+};
+export function mountAccountBurn(target: HTMLElement, options?: AccountBurnOptions): Omit<MotionController, "update"> & { update(options: AccountBurnOptions): void };

@@ -26,7 +26,7 @@ function providerInitial(name = '') {
   return trimmed[0].toUpperCase();
 }
 function ConfigMenu({ id, value, options, onChange, label, disabled = false, className = '' }) {
-  return <GlassSelect id={id} label={label} value={value} options={options} onChange={onChange} disabled={disabled} className={className} />;
+  return <GlassSelect plain id={id} label={label} value={value} options={options} onChange={onChange} disabled={disabled} className={className} />;
 }
 
 const COPY = {
@@ -93,6 +93,7 @@ export function SettingsModelsPane({ embedded = false, onClose, lang }) {
   const [error, setError] = useState('');
   const [apiProtocol, setApiProtocol] = useState(state.llmApiProtocol || 'chat_completions');
   const [testing, setTesting] = useState(false);
+  const [testElapsed, setTestElapsed] = useState(0);
   const [testStatus, setTestStatus] = useState('idle');
   const [testError, setTestError] = useState('');
   const [success, setSuccess] = useState(false);
@@ -185,6 +186,24 @@ export function SettingsModelsPane({ embedded = false, onClose, lang }) {
       clearTimeout(timeout);
     }
   }, [llmApiUrl, apiKey, apiProtocol, modelName, state.apiUrl]);
+
+  // 自动拉取可用模型（填写有效 URL 与 Key 后 550ms 防抖触发）
+  useEffect(() => {
+    const trimmedUrl = llmApiUrl.trim();
+    const trimmedKey = apiKey.trim();
+    if (!/^https?:\/\//i.test(trimmedUrl) || trimmedKey.length < 8 || trimmedKey === 'demo-key') return undefined;
+    const timer = setTimeout(() => { fetchModels(); }, 550);
+    return () => clearTimeout(timer);
+  }, [llmApiUrl, apiKey, apiProtocol, fetchModels]);
+
+  // 连接测试实时计时反馈
+  useEffect(() => {
+    if (!testing) { setTestElapsed(0); return undefined; }
+    const start = Date.now();
+    setTestElapsed(0);
+    const id = setInterval(() => setTestElapsed(Math.floor((Date.now() - start) / 1000)), 500);
+    return () => clearInterval(id);
+  }, [testing]);
 
   function resetFeedback() {
     modelRequest.current?.abort();
@@ -395,10 +414,10 @@ export function SettingsModelsPane({ embedded = false, onClose, lang }) {
             <span className="mc-row-label">{t.testLabel}</span>
             <div className="mc-row-control mc-test-inline">
               {testStatus === 'success' && <span className="mc-test-status is-success" role="status"><Check size={14} />{t.testPassed}</span>}
-              {testStatus === 'testing' && <span className="mc-test-status" role="status"><span className="mc-pulse-dot" />{t.testing}</span>}
+              {testStatus === 'testing' && <span className="mc-test-status" role="status"><span className="mc-pulse-dot" />{t.testing}{testElapsed > 0 ? ` ${testElapsed}s` : ''}</span>}
               {testStatus === 'error' && <span className="mc-test-status is-error" role="alert">{testError}</span>}
               <button type="button" className="mc-test-btn" disabled={testing || success} onClick={testConnection}>
-                {testing && <RefreshCw size={13} className="model-config-spin" />}{testing ? t.testing : t.test}
+                {testing && <RefreshCw size={13} className="model-config-spin" />}{testing ? `${t.testing}${testElapsed > 0 ? ` ${testElapsed}s` : ''}` : t.test}
               </button>
             </div>
           </div>

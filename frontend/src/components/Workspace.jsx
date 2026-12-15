@@ -13,6 +13,16 @@ import { newSession, orderSessionsByRecentUse, sessionWithUsageName, groupSessio
 import { readPromptFile } from '../data/promptFiles';
 import GlassModal from './GlassModal';
 import GlassSelect from './GlassSelect';
+import ThemeToggle from './ThemeToggle';
+import { GlassButton } from './liquid-glass/glass-button';
+import { GlassLayer } from './liquid-glass/glass-layer';
+import {
+  GlassDropdownMenu,
+  GlassDropdownMenuContent,
+  GlassDropdownMenuItem,
+  GlassDropdownMenuSeparator,
+  GlassDropdownMenuTrigger,
+} from './liquid-glass/glass-dropdown-menu';
 import { generationId, safeModuleName, saveBundle, storageRequest, openFolderInExplorer } from '../data/sessionStorage';
 import StatusMessage from './StatusMessage';
 import MessageRail from './MessageRail';
@@ -52,6 +62,31 @@ const promptPool = [
   { zh: '实现一个看门狗定时器，可配置超时', en: 'Implement a watchdog timer with configurable timeout', tag: '状态控制', tagEn: 'CONTROL', spec: 'WDT TIMEOUT', tone: 'violet' },
   { zh: '设计一个数据校验和模块，累加求和', en: 'Design a data checksum module, additive sum', tag: '算术校验', tagEn: 'ARITH', spec: 'ACCUM SUM', tone: 'rose' },
 ];
+const COMPOSER_GLASS_OPTICS = {
+  outlineColor: '#000000',
+  outlineAlpha: 0.12,
+  outlineWidth: 0.85,
+  inner: 0.25,
+  reflection: 0.28,
+  caustic: 0.22,
+  rim: 0.88,
+  mirror: 0.35,
+  saturation: 1.85,
+  shadow: 1.45,
+  shadowSoftness: 3.8,
+  shadowOffset: 1.65,
+  shadowFlush: true,
+  cursorLight: true,
+  dark: {
+    tint: 0.44,
+    tintColor: '#12151d',
+    borderColor: '#ffffff',
+    borderAlpha: 0.32,
+    outlineColor: '#000000',
+    outlineAlpha: 0.26,
+  },
+};
+
 const pickRandomChips = (count = 3) => {
   const shuffled = [...promptPool].sort(() => Math.random() - 0.5);
   return shuffled.slice(0, count);
@@ -74,42 +109,54 @@ const generationModes = {
 
 function GenerationModePicker({ mode, onChange, disabled, lang }) {
   const copy = workspaceCopy(lang);
-  const [open, setOpen] = useState(false);
-  const pickerRef = useRef(null);
   const selected = generationModes[mode];
   const SelectedIcon = selected.Icon;
 
-  useEffect(() => {
-    if (!open) return undefined;
-    const closeWhenLeaving = event => {
-      if (!pickerRef.current?.contains(event.target)) setOpen(false);
-    };
-    const closeOnEscape = event => { if (event.key === 'Escape') setOpen(false); };
-    document.addEventListener('pointerdown', closeWhenLeaving);
-    document.addEventListener('keydown', closeOnEscape);
-    return () => {
-      document.removeEventListener('pointerdown', closeWhenLeaving);
-      document.removeEventListener('keydown', closeOnEscape);
-    };
-  }, [open]);
-
-  return <div ref={pickerRef} className="workspace-mode-picker">
-    <button type="button" className="workspace-mode-trigger" onClick={() => setOpen(value => !value)}
-      disabled={disabled} aria-haspopup="menu" aria-expanded={open} aria-label={`${copy('生成模式：', 'Generation mode: ')}${copy(...selected.label)}`}>
-      <SelectedIcon size={15}/><span>{copy(...selected.label)}</span><ChevronDown size={14} className={open ? 'is-open' : ''}/>
-    </button>
-    {open && <div className="workspace-mode-menu glass-dropdown-surface" role="menu" aria-label={copy('选择生成模式', 'Select generation mode')}>
-      <p className="workspace-mode-menu-heading">{copy('生成模式', 'Generation mode')}</p>
-      {Object.entries(generationModes).map(([id, option]) => {
-        const Icon = option.Icon;
-        return <button type="button" key={id} role="menuitemradio" aria-checked={mode === id}
-          className="workspace-mode-option" onClick={() => { onChange(id); setOpen(false); }}>
-          <Icon size={16}/><span><strong>{copy(...option.label)}</strong><small>{copy(...option.description)}</small></span>
-          {mode === id && <Check size={15} className="workspace-mode-check"/>}
-        </button>;
-      })}
-    </div>}
-  </div>;
+  return (
+    <div className="inline-flex">
+      <GlassDropdownMenu>
+        <GlassDropdownMenuTrigger
+          disabled={disabled}
+          className="!h-8 !px-3.5 !text-[12.5px] !font-medium !gap-1.5"
+          aria-label={`${copy('生成模式：', 'Generation mode: ')}${copy(...selected.label)}`}
+        >
+          <SelectedIcon size={14} />
+          <span>{copy(...selected.label)}</span>
+          <ChevronDown size={13} className="shrink-0 opacity-60" />
+        </GlassDropdownMenuTrigger>
+        <GlassDropdownMenuContent
+          align="center"
+          sideOffset={12}
+          className="min-w-[248px]"
+          aria-label={copy('选择生成模式', 'Select generation mode')}
+        >
+          <div data-glass-item="" className="px-3 pt-1.5 pb-1 text-[11px] font-semibold tracking-wide text-slate-500 dark:text-slate-400 select-none">
+            {copy('生成模式', 'Generation mode')}
+          </div>
+          {Object.entries(generationModes).map(([id, option]) => {
+            const Icon = option.Icon;
+            const active = mode === id;
+            return (
+              <GlassDropdownMenuItem
+                key={id}
+                className="!h-auto !py-2 !items-start justify-between"
+                onSelect={() => onChange(id)}
+              >
+                <span className="inline-flex items-start gap-2.5">
+                  <Icon size={15} className="mt-0.5 shrink-0" />
+                  <span className="flex flex-col text-left leading-snug">
+                    <strong className="text-[13px] font-semibold">{copy(...option.label)}</strong>
+                    <small className="text-[11.5px] font-normal opacity-65 whitespace-normal">{copy(...option.description)}</small>
+                  </span>
+                </span>
+                {active && <Check size={14} className="mt-0.5 shrink-0 text-blue-500" />}
+              </GlassDropdownMenuItem>
+            );
+          })}
+        </GlassDropdownMenuContent>
+      </GlassDropdownMenu>
+    </div>
+  );
 }
 
 function IRHelpTooltip({ title, text }) {
@@ -177,17 +224,19 @@ function IRHelpTooltip({ title, text }) {
   );
 }
 
-export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 'system', onOpenSettings, storageConfig = null, storageError = '', onReady }) {
+export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 'system', onThemeChange, onOpenSettings, storageConfig = null, storageError = '', onReady }) {
   const copy = workspaceCopy(lang);
   const { state, updateMessage, sessionId, sessions, sessionReady, sessionError, switchSession, updateSessions, setWorkspaceUI, isSessionVisible: isSessionCurrent, setSaveDestination, submitNL, generateDirectRTL, runStaticCheck, pauseTask, autoFixIR, generateRTL, generateTB, undoFix, updateInterface, updateTimingFSM, updateControlData, updateConstraint, setNotes, setExceptionLogic, ignoreDefect } = useNexus();
   const input = state.workspaceUI?.input || '';
+  const inputRef = useRef(input);
+  inputRef.current = input;
   const generationMode = state.workspaceUI?.generationMode || 'nexus';
   const directRun = state.workspaceUI?.directRun || false;
   const rtlLanguage = state.workspaceUI?.rtlLanguage || 'verilog';
   const languagePicker = <GlassSelect id="workspace-rtl-language" label={copy('RTL 语言', 'RTL language')} value={rtlLanguage}
     onChange={value => setWorkspaceUI({ rtlLanguage: value })} disabled={state.isProcessing || state.simRunning} className="text-xs"
     options={[{ value: 'verilog', label: 'Verilog' }, { value: 'systemverilog', label: 'SystemVerilog' }]} />;
-  const setInput = value => setWorkspaceUI({ input: typeof value === 'function' ? value(input) : value });
+  const setInput = useCallback(value => setWorkspaceUI({ input: typeof value === 'function' ? value(inputRef.current) : value }), [setWorkspaceUI]);
   const setGenerationMode = value => setWorkspaceUI({ generationMode: value });
   const setDirectRun = value => setWorkspaceUI({ directRun: value });
   const [importing, setImporting] = useState(false);
@@ -198,6 +247,11 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
   const importSequence = useRef(0);
   const [sidebarOn, setSidebarOn] = useState(() => !window.matchMedia('(max-width: 600px)').matches);
   const [listening, setListening] = useState(false);
+  const [voiceInterim, setVoiceInterim] = useState('');
+  const recognitionRef = useRef(null);
+  const voiceBaseRef = useRef('');
+  const voiceFinalRef = useRef('');
+  const voiceLatestRef = useRef('');
   const [exportError, setExportError] = useState('');
   const [showProjectModal, setShowProjectModal] = useState(false);
   const projects = orderSessionsByRecentUse(sessions.filter(row => !row.hidden && (row.project || row.snapshot?.messages?.some(message => message.role === 'user') || (row.sessionId === sessionId && state.messages.some(message => message.role === 'user'))))).map(sessionWithUsageName);
@@ -225,7 +279,27 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
   const [showAITip, setShowAITip] = useState(true);
   const [showChips, setShowChips] = useState(true);
   const [hiddenChips, setHiddenChips] = useState([]);
+  const [exitingChips, setExitingChips] = useState([]);
+  const [shufflingChips, setShufflingChips] = useState(false);
+  const [chipBatchKey, setChipBatchKey] = useState(0);
   const [randomChips, setRandomChips] = useState(() => pickRandomChips());
+  const dismissChip = useCallback(origIdx => {
+    setExitingChips(prev => prev.includes(origIdx) ? prev : [...prev, origIdx]);
+    setTimeout(() => {
+      setHiddenChips(prev => prev.includes(origIdx) ? prev : [...prev, origIdx]);
+      setExitingChips(prev => prev.filter(id => id !== origIdx));
+    }, 310);
+  }, []);
+  const shuffleChips = useCallback(() => {
+    setShufflingChips(true);
+    setTimeout(() => {
+      setRandomChips(pickRandomChips(3));
+      setHiddenChips([]);
+      setExitingChips([]);
+      setChipBatchKey(k => k + 1);
+      setShufflingChips(false);
+    }, 170);
+  }, []);
   const hasSent = state.messages.some(message => message.role === 'user');
   useEffect(() => {
     importSequence.current += 1;
@@ -238,11 +312,14 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
   const timelineLatestMsg = state.messages.filter(m => m.kind).at(-1);
   const timelineLatest = timelineLatestMsg?.id;
   const isBusy = state.isProcessing || state.simRunning;
+  const currentStage = state.currentStage || 1;
+  const hasIR = (state.interfaceDefs || []).length > 0;
+  const irLocked = hasIR || Boolean(state.backendIR) || currentStage >= 2 || Boolean(state.rtlCode);
   const pausedResumeAction = !isBusy && timelineLatestMsg?.status === 'cancelled' && timelineLatestMsg.revision === state.irRevision
     ? (timelineLatestMsg.kind === 'tb' ? generateTB
-      : timelineLatestMsg.kind === 'rtl' ? (timelineLatestMsg.direct ? () => generateDirectRTL(state.nlInput || state.messages.find(m => m.role === 'user')?.content || '') : !state.generateLocked ? generateRTL : null)
+      : timelineLatestMsg.kind === 'rtl' ? (timelineLatestMsg.direct ? (!irLocked ? () => generateDirectRTL(state.nlInput || state.messages.find(m => m.role === 'user')?.content || '') : null) : !state.generateLocked ? generateRTL : null)
       : timelineLatestMsg.kind === 'check' ? runStaticCheck
-      : timelineLatestMsg.operation === 'ir' ? () => submitNL(timelineLatestMsg.requestText)
+      : timelineLatestMsg.operation === 'ir' ? (!irLocked ? () => submitNL(timelineLatestMsg.requestText) : null)
       : timelineLatestMsg.operation === 'fix' ? autoFixIR : null)
     : null;
   const [saveResults, setSaveResults] = useState({});
@@ -338,12 +415,12 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
   const border = isDark?'border-zinc-800':'border-zinc-200', text = isDark?'text-zinc-200':'text-zinc-800';
   const text2 = isDark?'text-zinc-500':'text-zinc-400', text3 = isDark?'text-zinc-600':'text-zinc-300';
 
-  const currentStage = state.currentStage||1, hasIR = (state.interfaceDefs||[]).length>0, isProcessing = state.isProcessing;
+  const isProcessing = state.isProcessing;
   const hasChecked = state.messages.some(message => message.kind === 'check');
 
   useEffect(() => {
     return () => { importSequence.current += 1; };
-  }, [isProcessing, currentStage]);
+  }, [isProcessing, currentStage, irLocked]);
   useLayoutEffect(() => {
     const resize = () => {
       for (const ref of [taRef, taRef2]) if (ref.current) {
@@ -361,7 +438,7 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
   const importPrompt = async event => {
     const files = Array.from(event.target.files || []);
     event.target.value = '';
-    if (!files.length || isProcessing || currentStage >= 2) return;
+    if (!files.length || isProcessing || irLocked) return;
     const sequence = ++importSequence.current;
     setImporting(true); setImportNotice(null);
     try {
@@ -409,7 +486,8 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
   };
 
   const hasPromptContent = Boolean(input.trim() || attachedFiles.length > 0);
-  const canSend = hasPromptContent && !importing && !isProcessing && currentStage < 2;
+  const canSend = hasPromptContent && !importing && !isProcessing && !irLocked;
+  const lockedPlaceholder = copy('IR 已生成，可在右侧微调，或新建对话提交新需求', 'IR generated — edit in inspector or start a new chat for a new spec');
 
   // IR 数据到达时自动弹出面板
   useEffect(() => { if (hasIR) setShowIRPanel(true); }, [hasIR]);
@@ -429,7 +507,7 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
     const typed = input.trim();
     const fileBlocks = attachedFiles.map(f => f.content.trim()).filter(Boolean);
     const txt = [typed, ...fileBlocks].filter(Boolean).join('\n\n');
-    if (!txt || isProcessing || importing || currentStage >= 2) return;
+    if (!txt || isProcessing || importing || irLocked) return;
     setImportNotice(null);
     setAttachedFiles([]);
     setPreviewFileId(null);
@@ -501,25 +579,99 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
     </div>
   ) : null;
 
-  const startVoice = useCallback(()=>{
-    const SR = window.SpeechRecognition||window.webkitSpeechRecognition; if(!SR)return;
-    if(listening) { setListening(false); return; }
-    const r=new SR(); r.lang=lang === 'en' ? 'en-US' : 'zh-CN'; r.interimResults=true; r.continuous=false; r.maxAlternatives=1;
-    let finalTranscript='';
-    r.onresult=e=>{
-      if (!isSessionCurrent()) return;
-      let interim='';
-      for(let i=e.resultIndex;i<e.results.length;i++){
-        const t=e.results[i][0].transcript;
-        if(e.results[i].isFinal) finalTranscript+=t; else interim+=t;
-      }
-      setInput(p=>p.replace(/\s*\[语音…\]$/,'')+(finalTranscript||interim)+(interim?' [语音…]':''));
+  const stopVoice = useCallback(() => {
+    const active = recognitionRef.current;
+    if (active) {
+      try { active.stop(); } catch { /* ignore */ }
+    } else {
+      setListening(false);
+      setVoiceInterim('');
+    }
+  }, []);
+
+  useEffect(() => () => {
+    const active = recognitionRef.current;
+    if (active) {
+      recognitionRef.current = null;
+      try { active.abort(); } catch { /* ignore */ }
+    }
+  }, [sessionId]);
+
+  const startVoice = useCallback(() => {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) return;
+    if (listening || recognitionRef.current) {
+      stopVoice();
+      return;
+    }
+    const r = new SR();
+    r.lang = lang === 'en' ? 'en-US' : 'zh-CN';
+    r.interimResults = true;
+    r.continuous = true;
+    r.maxAlternatives = 1;
+    const base = inputRef.current.replace(/\s*\[语音…\]$/, '').trimEnd();
+    voiceBaseRef.current = base;
+    voiceFinalRef.current = '';
+    voiceLatestRef.current = '';
+    recognitionRef.current = r;
+    const joinText = (prefix, spoken) => {
+      const cleanSpoken = spoken.trim();
+      if (!prefix) return cleanSpoken;
+      if (!cleanSpoken) return prefix;
+      return `${prefix} ${cleanSpoken}`;
     };
-    r.onend=()=>{ if(isSessionCurrent()){ setInput(p=>p.replace(/\s*\[语音…\]$/,'')); setListening(false); } };
-    r.onerror=()=>{ if(isSessionCurrent()){ setInput(p=>p.replace(/\s*\[语音…\]$/,'')); setListening(false); } };
+    r.onresult = e => {
+      if (!isSessionCurrent() || recognitionRef.current !== r) return;
+      let finalText = '';
+      let interimText = '';
+      for (let i = 0; i < e.results.length; i += 1) {
+        const piece = e.results[i][0]?.transcript || '';
+        if (e.results[i].isFinal) finalText += piece;
+        else interimText += piece;
+      }
+      voiceFinalRef.current = finalText;
+      const combined = (finalText + interimText).trim();
+      voiceLatestRef.current = combined;
+      setVoiceInterim(interimText.trim());
+      setInput(joinText(voiceBaseRef.current, combined));
+    };
+    const finishVoice = () => {
+      if (recognitionRef.current === r) recognitionRef.current = null;
+      if (!isSessionCurrent()) return;
+      const committed = (voiceFinalRef.current || voiceLatestRef.current).trim();
+      if (committed) {
+        setInput(joinText(voiceBaseRef.current, committed));
+      }
+      setVoiceInterim('');
+      setListening(false);
+      (taRef.current || taRef2.current)?.focus();
+    };
+    r.onend = finishVoice;
+    r.onerror = finishVoice;
+    setVoiceInterim('');
     setListening(true);
-    try{r.start();}catch{setListening(false);}
-  },[listening, isSessionCurrent, setInput, lang]);
+    try {
+      r.start();
+    } catch {
+      recognitionRef.current = null;
+      setListening(false);
+    }
+  }, [listening, stopVoice, isSessionCurrent, setInput, lang]);
+
+  const voiceBanner = listening ? (
+    <div className="ws-voice-banner" role="status" aria-live="polite">
+      <span className="ws-voice-live-dot" aria-hidden="true" />
+      <span className="ws-voice-live-bars" aria-hidden="true"><span /><span /><span /><span /><span /></span>
+      <span className="ws-voice-live-text">
+        {voiceInterim
+          ? copy(`正在识别：${voiceInterim}`, `Listening: ${voiceInterim}`)
+          : copy('正在聆听语音，请直接说话…', 'Listening for speech…')}
+      </span>
+      <button type="button" onClick={stopVoice} className="ws-voice-stop-pill">
+        {copy('完成', 'Done')}
+      </button>
+    </div>
+  ) : null;
 
   const selectProject = async record => {
     if (record.sessionId === sessionId && record.taskStatus?.status !== 'complete') return;
@@ -782,22 +934,40 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                 </span>
               </button>
             </div>
-            <div className="ws-sidebar-actions pt-3 pb-2.5 space-y-1.5 shrink-0">
-              <button type="button" aria-label={t.newProject} title={sidebarOn ? undefined : t.newProject} onClick={() => setShowProjectModal(true)}
-                className="ws-sidebar-item ws-sidebar-new-btn h-9 rounded-xl text-[12.5px] font-medium">
-                <span className="ws-sidebar-icon-slot"><span className="ws-sidebar-new-icon"><Plus className="w-3.5 h-3.5" strokeWidth={2.25} /></span></span>
-                <span className="ws-sidebar-label flex-1 text-left" aria-hidden={!sidebarOn}>{t.newProject}</span>
-              </button>
-              <button type="button" aria-label={t.searchProject} title={sidebarOn ? undefined : t.searchProject} onClick={() => setSearchOpen(true)}
-                className="ws-sidebar-item ws-sidebar-search h-[35px] rounded-xl text-[12px]">
-                <span className="ws-sidebar-icon-slot"><Search className="w-3.5 h-3.5 shrink-0 text-slate-400" /></span>
-                <span className="ws-sidebar-label flex-1 text-left" aria-hidden={!sidebarOn}>{t.searchProject}</span>
-              </button>
-              <button type="button" aria-label={copy('打开已有项目', 'Open existing project')} title={sidebarOn ? undefined : copy('打开已有项目', 'Open existing project')} onClick={openExistingProject}
-                className="ws-sidebar-item ws-sidebar-nav-btn h-[35px] rounded-xl text-[12px] font-medium">
-                <span className="ws-sidebar-icon-slot"><FolderOpen className="w-3.5 h-3.5 shrink-0 text-slate-400 dark:text-slate-500" /></span>
-                <span className="ws-sidebar-label flex-1 text-left" aria-hidden={!sidebarOn}>{copy('打开已有项目', 'Open existing project')}</span>
-              </button>
+            <div className="ws-sidebar-actions pt-3 pb-2.5 space-y-2 shrink-0">
+              <GlassButton
+                size="sm"
+                pull={false}
+                aria-label={t.newProject}
+                title={sidebarOn ? undefined : t.newProject}
+                onClick={() => setShowProjectModal(true)}
+                className={sidebarOn ? '!w-full !h-9 !px-3 !justify-start !rounded-2xl !text-[12.5px] !font-medium !gap-2.5' : '!w-10 !h-10 !p-0 !mx-auto !rounded-full !justify-center'}
+              >
+                <Plus className="w-3.5 h-3.5 shrink-0 opacity-85" strokeWidth={2.2} />
+                {sidebarOn && <span className="flex-1 text-left truncate">{t.newProject}</span>}
+              </GlassButton>
+              <GlassButton
+                size="sm"
+                pull={false}
+                aria-label={t.searchProject}
+                title={sidebarOn ? undefined : t.searchProject}
+                onClick={() => setSearchOpen(true)}
+                className={sidebarOn ? '!w-full !h-[35px] !px-3 !justify-start !rounded-2xl !text-[12px] !font-medium !gap-2.5' : '!w-10 !h-10 !p-0 !mx-auto !rounded-full !justify-center'}
+              >
+                <Search className="w-3.5 h-3.5 shrink-0 opacity-70" />
+                {sidebarOn && <span className="flex-1 text-left truncate opacity-75">{t.searchProject}</span>}
+              </GlassButton>
+              <GlassButton
+                size="sm"
+                pull={false}
+                aria-label={copy('打开已有项目', 'Open existing project')}
+                title={sidebarOn ? undefined : copy('打开已有项目', 'Open existing project')}
+                onClick={openExistingProject}
+                className={sidebarOn ? '!w-full !h-[35px] !px-3 !justify-start !rounded-2xl !text-[12px] !font-medium !gap-2.5' : '!w-10 !h-10 !p-0 !mx-auto !rounded-full !justify-center'}
+              >
+                <FolderOpen className="w-3.5 h-3.5 shrink-0 opacity-70" />
+                {sidebarOn && <span className="flex-1 text-left truncate opacity-85">{copy('打开已有项目', 'Open existing project')}</span>}
+              </GlassButton>
             </div>
             <div className="ws-sidebar-body flex-1 min-h-0 flex flex-col overflow-hidden" inert={!sidebarOn || undefined} aria-hidden={!sidebarOn}>
               <div className="ws-sidebar-body-inner flex-1 min-h-0 flex flex-col">
@@ -879,48 +1049,45 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                                   </button>
                                   <div className="ws-folder-actions">
                                     <div className="ws-folder-menu-wrap">
-                                      <button
-                                        type="button"
-                                        className={`ws-folder-action-btn ${menuOpen ? 'is-active' : ''}`}
-                                        aria-label={copy(`项目菜单：${folder.name}`, `Project menu: ${folder.name}`)}
-                                        aria-expanded={menuOpen}
-                                        aria-haspopup="menu"
-                                        title={copy('更多操作', 'More actions')}
-                                        onClick={() => setFolderMenuKey(prev => prev === folder.key ? null : folder.key)}
-                                      >
-                                        <MoreVertical size={13.5} />
-                                      </button>
-                                      {menuOpen && (
-                                        <div role="menu" className="ws-folder-menu">
-                                          <button type="button" role="menuitem" className="ws-folder-menu-item" onClick={() => void createConversationInFolder(folder)}>
-                                            <Plus size={13.5} />
+                                      <GlassDropdownMenu>
+                                        <GlassDropdownMenuTrigger
+                                          className="!h-7 !w-7 !p-0 !rounded-full"
+                                          aria-label={copy(`项目菜单：${folder.name}`, `Project menu: ${folder.name}`)}
+                                          title={copy('更多操作', 'More actions')}
+                                        >
+                                          <MoreVertical size={13.5} />
+                                        </GlassDropdownMenuTrigger>
+                                        <GlassDropdownMenuContent align="start" sideOffset={10} className="min-w-[208px]">
+                                          <GlassDropdownMenuItem onSelect={() => void createConversationInFolder(folder)}>
+                                            <Plus size={14} />
                                             <span>{copy('在此项目新建对话', 'New chat in project')}</span>
-                                          </button>
-                                          <button type="button" role="menuitem" className="ws-folder-menu-item" onClick={() => void copyFolderName(folder)}>
-                                            <Copy size={13.5} />
+                                          </GlassDropdownMenuItem>
+                                          <GlassDropdownMenuItem onSelect={() => void copyFolderName(folder)}>
+                                            <Copy size={14} />
                                             <span>{copy('复制项目名称', 'Copy project name')}</span>
-                                          </button>
-                                          <button type="button" role="menuitem" className="ws-folder-menu-item" onClick={() => void revealFolderInExplorer(folder)}>
-                                            <FolderOpen size={13.5} />
+                                          </GlassDropdownMenuItem>
+                                          <GlassDropdownMenuItem onSelect={() => void revealFolderInExplorer(folder)}>
+                                            <FolderOpen size={14} />
                                             <span>{copy('在文件资源管理器中显示', 'Reveal in File Explorer')}</span>
-                                          </button>
-                                          <div className="ws-folder-menu-divider" />
-                                          <button type="button" role="menuitem" className="ws-folder-menu-item is-danger" onClick={() => { setFolderMenuKey(null); setDeleteFolderTarget(folder); }}>
-                                            <Trash2 size={13.5} />
+                                          </GlassDropdownMenuItem>
+                                          <GlassDropdownMenuSeparator />
+                                          <GlassDropdownMenuItem destructive onSelect={() => setDeleteFolderTarget(folder)}>
+                                            <Trash2 size={14} />
                                             <span>{copy('删除项目', 'Delete project')}</span>
-                                          </button>
-                                        </div>
-                                      )}
+                                          </GlassDropdownMenuItem>
+                                        </GlassDropdownMenuContent>
+                                      </GlassDropdownMenu>
                                     </div>
-                                    <button
-                                      type="button"
-                                      className="ws-folder-action-btn"
+                                    <GlassButton
+                                      size="sm"
+                                      pull={false}
+                                      className="!h-7 !w-7 !p-0 !rounded-full"
                                       aria-label={copy(`在 ${folder.name} 中新建对话`, `New conversation in ${folder.name}`)}
                                       title={copy('在此项目新建对话', 'New chat in project')}
                                       onClick={() => void createConversationInFolder(folder)}
                                     >
-                                      <Plus size={14} />
-                                    </button>
+                                      <Plus size={13.5} />
+                                    </GlassButton>
                                   </div>
                                 </div>
                                 {!collapsed && (
@@ -981,19 +1148,25 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                   </div>
                 ))}
               </div>
-              <button type="button" onClick={() => setShowIRPanel(!showIRPanel)}
-                className={`ws-ir-toggle absolute right-3 ${showIRPanel ? 'is-active' : ''}`}
-                aria-expanded={showIRPanel} aria-controls="workspace-ir-panel"
-                title={showIRPanel ? copy('折叠 IR 面板', 'Collapse IR panel') : copy('展开 IR 面板', 'Expand IR panel')}>
-                <span className="hidden sm:inline">IR</span>
-                {showIRPanel ? <PanelRightClose className="w-3.5 h-3.5" /> : <PanelRight className="w-3.5 h-3.5" />}
-              </button>
+              <div className="absolute right-3 flex items-center gap-2">
+                <ThemeToggle
+                  theme={isDark ? 'dark' : 'light'}
+                  onThemeChange={next => onThemeChange?.(next)}
+                />
+                <button type="button" onClick={() => setShowIRPanel(!showIRPanel)}
+                  className={`ws-ir-toggle ${showIRPanel ? 'is-active' : ''}`}
+                  aria-expanded={showIRPanel} aria-controls="workspace-ir-panel"
+                  title={showIRPanel ? copy('折叠 IR 面板', 'Collapse IR panel') : copy('展开 IR 面板', 'Expand IR panel')}>
+                  <span className="hidden sm:inline">IR</span>
+                  {showIRPanel ? <PanelRightClose className="w-3.5 h-3.5" /> : <PanelRight className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
             {/* 内容区域 - 居中显示 */}
             <div className="workspace-message-area ws-welcome-stage">
             {!hasSent && <div className="ws-welcome-ambient" aria-hidden="true" />}
             <MessageRail lang={lang} messages={hasSent ? state.messages : []} sessionId={sessionId} />
-            <div id="workspace-message-scroll" className={`workspace-message-scroll flex-1 min-h-0 overflow-y-auto ${(!hasSent) ? 'workspace-welcome flex items-center justify-center' : ''}`}>
+            <div id="workspace-message-scroll" className={`workspace-message-scroll flex-1 min-h-0 overflow-y-auto overflow-x-hidden ${(!hasSent) ? 'workspace-welcome flex items-center justify-center' : ''}`}>
               <div className={`mx-auto ${(!hasSent) ? 'max-w-2xl w-full px-4' : 'max-w-3xl px-4 py-4'}`}>
                 {(hasSent)?<div className="space-y-3">
                 {state.messages.map((msg,i)=>{const txt = workspaceMessageText(msg, lang);
@@ -1004,7 +1177,7 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                     const activeCheck = msg.kind === 'check' && msg.id === state.checkEventId && current && !state.rtlCode;
                     const latestCheck = msg.kind === 'check' && msg.id === state.checkEventId && !state.rtlCode;
                     const historical = !current || (msg.id !== timelineLatest && !activeCheck);
-                    const retry = current && !isProcessing && !state.simRunning ? msg.kind === 'tb' ? generateTB : msg.kind === 'rtl' ? (msg.direct ? () => generateDirectRTL(state.nlInput || state.messages.find(m => m.role === 'user')?.content || '') : !state.generateLocked ? requestGenerateRTL : null) : msg.kind === 'check' ? runStaticCheck : msg.operation === 'ir' ? () => submitNL(msg.requestText) : msg.operation === 'fix' ? autoFixIR : null : null;
+                    const retry = current && !isProcessing && !state.simRunning ? msg.kind === 'tb' ? generateTB : msg.kind === 'rtl' ? (msg.direct ? (!irLocked && msg.id === timelineLatest ? () => generateDirectRTL(state.nlInput || state.messages.find(m => m.role === 'user')?.content || '') : null) : !state.generateLocked ? requestGenerateRTL : null) : msg.kind === 'check' ? runStaticCheck : msg.operation === 'ir' ? (!irLocked && msg.id === timelineLatest ? () => submitNL(msg.requestText) : null) : msg.operation === 'fix' ? autoFixIR : null : null;
                     const checkDefects = msg.kind === 'check' && msg.status === 'complete'
                       ? (latestCheck ? (state.defects || []) : (msg.defects || []))
                       : [];
@@ -1104,10 +1277,11 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                   <h2 className="ws-hero-title">{t.welcomeTitle}</h2>
                   <p className="ws-hero-subtitle max-w-md mx-auto">{t.describe}</p>
                 </div>
-                {/* 输入框 - 居中显示 */}
+                {/* 输入框 - 居中显示（LeiBox WebGL2 液态玻璃大框） */}
                 <div className="w-full max-w-2xl ws-welcome-composer-wrap">
-                  <div className="workspace-composer ws-composer-shell">
-                    <div className="flex items-center gap-1.5 px-4 py-2 border-b border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/40 rounded-t-[24px]">
+                  <div data-glass-host="" className={`workspace-composer ws-composer-shell rounded-[26px] ${listening ? 'is-voice-active' : ''}`}>
+                    <GlassLayer material="clear" tint={0.45} blur={3.5} swell={false} pull={false} restHeight={56} optics={COMPOSER_GLASS_OPTICS} />
+                    <div className="ws-composer-action-strip flex items-center gap-1.5 px-4 py-2 border-b border-slate-200/40 dark:border-white/10 rounded-t-[26px]">
                       <div className="flex-1" />
                       {[
                         { label:hasChecked ? t.recheck : t.check, ok: hasIR && state.generateLocked, action: runStaticCheck },
@@ -1118,47 +1292,53 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                           className="ws-apple-action-btn">{p.label}</button>
                       ))}
                     </div>
+                    {voiceBanner}
                     {attachmentTray}<div className="workspace-composer-body">
-                      <textarea ref={taRef} value={input} onChange={e=>setInput(e.target.value)} onKeyDown={handleKeyDown} placeholder={attachedFiles.length > 0 ? copy('可补充额外要求，或直接回车发送附件…', 'Add notes or press Enter to send attached file…') : t.placeholder} rows={1} disabled={isProcessing || currentStage >= 2} className="workspace-composer-textarea resize-none outline-none bg-transparent text-slate-800 dark:text-slate-100 placeholder:text-slate-400/90 disabled:cursor-not-allowed"/>
+                      <textarea ref={taRef} value={input} onChange={e=>setInput(e.target.value)} onKeyDown={handleKeyDown} placeholder={irLocked ? lockedPlaceholder : attachedFiles.length > 0 ? copy('可补充额外要求，或直接回车发送附件…', 'Add notes or press Enter to send attached file…') : t.placeholder} rows={1} disabled={isProcessing || irLocked} className="workspace-composer-textarea resize-none outline-none bg-transparent text-slate-800 dark:text-slate-100 placeholder:text-slate-400/90 disabled:cursor-not-allowed"/>
                       <div className="workspace-composer-toolbar">
-                      <button type="button" aria-label={t.importPrompt} title={t.importPrompt} onClick={()=>promptFileRef.current?.click()} disabled={importing || isProcessing || currentStage >= 2} className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 dark:hover:text-slate-200 shrink-0 disabled:opacity-40"><Plus className="w-[18px] h-[18px]"/></button>
+                      <GlassButton size="sm" pull={false} aria-label={t.importPrompt} title={t.importPrompt} onClick={()=>promptFileRef.current?.click()} disabled={importing || isProcessing || irLocked} className="!w-8 !h-8 !p-0 shrink-0"><Plus className="w-[16px] h-[16px]"/></GlassButton>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {generationMode === 'direct' && hasPromptContent && !isProcessing && currentStage < 2 && languagePicker}
+                      <div className="flex items-center gap-1.5 min-w-0 flex-wrap justify-end">
+                        {generationMode === 'direct' && hasPromptContent && !isProcessing && !irLocked && languagePicker}
                         <ProviderModelPicker lang={lang} onConfigure={onConfigAPI} designFlow disabled={isProcessing || state.simRunning}/>
-                        <GenerationModePicker lang={lang} mode={generationMode} onChange={setGenerationMode} disabled={isProcessing || currentStage >= 2}/>
+                        <GenerationModePicker lang={lang} mode={generationMode} onChange={setGenerationMode} disabled={isProcessing || irLocked}/>
                         <span className="hidden sm:block w-px h-4 bg-slate-200/80 dark:bg-slate-700/80 mx-0.5" aria-hidden="true" />
-                        <button type="button" className="workspace-assistant-inline" onClick={()=>setChatOpen(true)} aria-label={t.assistant} aria-expanded={chatOpen}><Sparkles size={13}/><span>{copy('AI 助手', 'AI help')}</span></button>
-                        <button type="button" aria-label={listening ? t.stopVoice : t.voice} onClick={startVoice} className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors ${listening?'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900':'text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 dark:hover:text-slate-200'}`}>{listening ? <span className="mic-wave"><span /><span /><span /><span /><span /></span> : <Mic className="w-4 h-4"/>}</button>
+                        <GlassButton size="sm" pull={false} className="!h-8 !px-3 !text-[12.5px] !font-medium !gap-1.5" onClick={()=>setChatOpen(true)} aria-label={t.assistant} aria-expanded={chatOpen}><Sparkles size={13}/><span>{copy('AI 助手', 'AI help')}</span></GlassButton>
+                        <GlassButton size="sm" pull={false} material={listening ? 'tinted' : 'clear'} aria-label={listening ? t.stopVoice : t.voice} aria-pressed={listening} onClick={startVoice} className={`!w-8 !h-8 !p-0 ${listening ? '!bg-[#ff3b30] !text-white ws-mic-btn-live' : ''}`}>{listening ? <span className="mic-wave"><span /><span /><span /><span /><span /></span> : <Mic className="w-4 h-4"/>}</GlassButton>
                         {isBusy ? (
-                          <button type="button" aria-label={copy('暂停运行', 'Pause')} title={copy('暂停运行', 'Pause')} onClick={pauseTask} className="ws-stop-btn"><Square className="w-3.5 h-3.5" fill="currentColor"/></button>
+                          <GlassButton key="hero-pause-btn" size="sm" pull={false} material="tinted" aria-label={copy('暂停运行', 'Pause')} title={copy('暂停运行', 'Pause')} onClick={() => { pauseTask(); }} className="!w-8 !h-8 !p-0 !bg-slate-900 !text-white dark:!bg-white dark:!text-slate-900"><Square className="w-3.5 h-3.5" fill="currentColor"/></GlassButton>
                         ) : (
-                          <button type="button" aria-label={t.send} onClick={handleSend} disabled={!canSend} className="ws-send-btn"><Send className="w-4 h-4 -translate-x-[0.5px] translate-y-[0.5px]"/></button>
+                          <GlassButton key="hero-send-btn" size="sm" pull={false} material={canSend ? 'tinted' : 'clear'} aria-label={t.send} onClick={() => { void handleSend(); }} disabled={!canSend} className={`!w-8 !h-8 !p-0 ${canSend ? '!bg-[#007aff] !text-white' : ''}`}><Send className="w-4 h-4 -translate-x-[0.5px] translate-y-[0.5px]"/></GlassButton>
                         )}
                       </div>
                       </div>
                     </div>
                   </div>
-                  {/* 极简示例建议 — 留白克制，不堆叠花哨标签 */}
+                  {/* 极简示例建议 — 留白克制，带流畅删除折叠与换一批过渡动画 */}
                   <div className={`mt-5 workspace-chips-area transition-opacity duration-200 ${(hasIR || hasPromptContent) ? 'opacity-0 pointer-events-none select-none' : 'opacity-100'}`}
                     aria-hidden={Boolean(hasIR || hasPromptContent)} inert={Boolean(hasIR || hasPromptContent) || undefined}>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    {randomChips.map((item,origIdx)=>({ item, c: copy(item.zh, item.en), origIdx })).filter(({origIdx}) => !hiddenChips.includes(origIdx)).map(({ item, c, origIdx }, visibleIdx)=>(
-                      <div key={`${item.spec}-${origIdx}`} role="button" tabIndex={0} style={{ '--stagger-index': visibleIdx }}
-                        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setInput(c); taRef.current?.focus(); } }}
-                        className="ws-prompt-card group"
-                        onClick={()=>{setInput(c); taRef.current?.focus();}}>
-                        <span className="text-[12.5px] leading-[1.6] font-normal text-slate-600 dark:text-slate-300 group-hover:text-slate-950 dark:group-hover:text-white pr-4 transition-colors">{c}</span>
-                        <span className="ws-prompt-arrow self-end"><ArrowUpRight className="w-3.5 h-3.5" /></span>
-                        <button type="button" onClick={(e)=>{e.stopPropagation();setHiddenChips(p=>[...p,origIdx]);}} className="absolute top-2 right-2 p-1 rounded-full text-slate-300 hover:text-slate-600 hover:bg-slate-100/90 dark:hover:bg-slate-700 dark:hover:text-slate-200 opacity-0 group-hover:opacity-100 transition-opacity" title={t.close} aria-label={t.close}>✕</button>
+                    <div className={`ws-prompt-row ${shufflingChips ? 'is-shuffling' : ''}`}>
+                    {randomChips.map((item,origIdx)=>({ item, c: copy(item.zh, item.en), origIdx })).filter(({origIdx}) => !hiddenChips.includes(origIdx)).map(({ item, c, origIdx }, visibleIdx)=>{
+                      const isExiting = exitingChips.includes(origIdx);
+                      return (
+                      <div key={`${chipBatchKey}-${item.spec}-${origIdx}`} className={`ws-prompt-slot ${isExiting ? 'is-exiting' : ''}`}>
+                        <div role="button" tabIndex={0} style={{ '--stagger-index': visibleIdx }}
+                          onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setInput(c); taRef.current?.focus(); } }}
+                          className={`ws-prompt-card ws-prompt-card-enter group ${isExiting ? 'is-exiting' : ''}`}
+                          onClick={()=>{ if (isExiting) return; setInput(c); taRef.current?.focus(); }}>
+                          <span className="text-[12.5px] leading-[1.6] font-normal text-slate-600 dark:text-slate-300 group-hover:text-slate-950 dark:group-hover:text-white pr-4 transition-colors">{c}</span>
+                          <span className="ws-prompt-arrow self-end"><ArrowUpRight className="w-3.5 h-3.5" /></span>
+                          <button type="button" onClick={(e)=>{e.stopPropagation();dismissChip(origIdx);}} className="absolute top-2 right-2 p-1 rounded-full text-slate-300 hover:text-slate-600 hover:bg-slate-100/90 dark:hover:bg-slate-700 dark:hover:text-slate-200 opacity-0 group-hover:opacity-100 transition-opacity" title={t.close} aria-label={t.close}>✕</button>
+                        </div>
                       </div>
-                    ))}
+                      );
+                    })}
                     </div>
                     <div className="flex justify-end mt-2">
                       <button
                         type="button"
-                        className="ws-blueprints-shuffle"
-                        onClick={() => { setRandomChips(pickRandomChips(3)); setHiddenChips([]); }}
+                        className={`ws-blueprints-shuffle ${shufflingChips ? 'is-spinning' : ''}`}
+                        onClick={shuffleChips}
                       >
                         <RefreshCw className="w-3 h-3" />
                         <span>{copy('换一批', 'More examples')}</span>
@@ -1191,9 +1371,10 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
               </div></div>
             )}
             <div className="workspace-composer-dock shrink-0 p-3 pb-4"><div className="max-w-3xl mx-auto">
-              {/* 集成输入框 */}
-              <div className="workspace-composer ws-composer-shell">
-                <div className="flex items-center gap-1.5 px-4 py-2 border-b border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/40 rounded-t-[24px]">
+              {/* 集成输入框（LeiBox WebGL2 液态玻璃大框） */}
+              <div data-glass-host="" className={`workspace-composer ws-composer-shell rounded-[26px] ${listening ? 'is-voice-active' : ''}`}>
+                <GlassLayer material="clear" tint={0.45} blur={3.5} swell={false} pull={false} restHeight={56} optics={COMPOSER_GLASS_OPTICS} />
+                <div className="ws-composer-action-strip flex items-center gap-1.5 px-4 py-2 border-b border-slate-200/40 dark:border-white/10 rounded-t-[26px]">
                   <div className="flex-1 text-xs text-slate-500">{pausedResumeAction ? copy('当前任务已暂停，可随时继续', 'Task paused. Resume anytime.') : hasIR && (state.generateLocked ? (hasChecked ? copy('修改后请再次检查当前 IR', 'Run the check again after editing the IR') : copy('先检查当前 IR', 'Check the current IR first')) : !state.rtlCode ? copy('检查通过，可生成 RTL', 'Check passed. You can generate RTL.') : '')}</div>
                   {pausedResumeAction && <button type="button" onClick={pausedResumeAction} className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-blue-600 text-white hover:bg-blue-700 shadow-sm transition-colors"><Play size={11} fill="currentColor"/><span>{copy('继续运行', 'Continue')}</span></button>}
                   {hasIR && state.checkStatus === 'failed' && state.checkEventId && <button type="button" onClick={autoFixIR} disabled={isProcessing || state.simRunning} className="text-xs px-2 py-1 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 disabled:opacity-40">{copy('自动修复全部', 'Auto-fix all')}</button>}
@@ -1207,22 +1388,23 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                       className="ws-apple-action-btn">{p.label}</button>
                   ))}
                 </div>
+                {voiceBanner}
                 {attachmentTray}<div className="workspace-composer-body">
-                  <textarea ref={taRef2} value={input} onChange={e=>setInput(e.target.value)} onKeyDown={handleKeyDown} placeholder={attachedFiles.length > 0 ? copy('可补充额外要求，或直接回车发送附件…', 'Add notes or press Enter to send attached file…') : t.placeholder} rows={1} disabled={isProcessing || currentStage >= 2} className="workspace-composer-textarea resize-none outline-none bg-transparent text-slate-800 dark:text-slate-100 placeholder:text-slate-400/90 disabled:cursor-not-allowed"/>
+                  <textarea ref={taRef2} value={input} onChange={e=>setInput(e.target.value)} onKeyDown={handleKeyDown} placeholder={irLocked ? lockedPlaceholder : attachedFiles.length > 0 ? copy('可补充额外要求，或直接回车发送附件…', 'Add notes or press Enter to send attached file…') : t.placeholder} rows={1} disabled={isProcessing || irLocked} className="workspace-composer-textarea resize-none outline-none bg-transparent text-slate-800 dark:text-slate-100 placeholder:text-slate-400/90 disabled:cursor-not-allowed"/>
                   <div className="workspace-composer-toolbar">
-                  <button type="button" aria-label={t.importPrompt} title={t.importPrompt} onClick={()=>promptFileRef.current?.click()} disabled={importing || isProcessing || currentStage >= 2} className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 dark:hover:text-slate-200 shrink-0 disabled:opacity-40"><Plus className="w-[18px] h-[18px]"/></button>
+                  <GlassButton size="sm" pull={false} aria-label={t.importPrompt} title={t.importPrompt} onClick={()=>promptFileRef.current?.click()} disabled={importing || isProcessing || irLocked} className="!w-8 !h-8 !p-0 shrink-0"><Plus className="w-[16px] h-[16px]"/></GlassButton>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {generationMode === 'direct' && hasPromptContent && !isProcessing && currentStage < 2 && languagePicker}
+                  <div className="flex items-center gap-1.5 min-w-0 flex-wrap justify-end">
+                    {generationMode === 'direct' && hasPromptContent && !isProcessing && !irLocked && languagePicker}
                     <ProviderModelPicker lang={lang} onConfigure={onConfigAPI} designFlow disabled={isProcessing || state.simRunning}/>
-                    <GenerationModePicker lang={lang} mode={generationMode} onChange={setGenerationMode} disabled={isProcessing || currentStage >= 2}/>
+                    <GenerationModePicker lang={lang} mode={generationMode} onChange={setGenerationMode} disabled={isProcessing || irLocked}/>
                     <span className="hidden sm:block w-px h-4 bg-slate-200/80 dark:bg-slate-700/80 mx-0.5" aria-hidden="true" />
-                    <button type="button" className="workspace-assistant-inline" onClick={()=>setChatOpen(true)} aria-label={t.assistant} aria-expanded={chatOpen}><Sparkles size={13}/><span>{copy('AI 助手', 'AI help')}</span></button>
-                    <button type="button" aria-label={listening ? t.stopVoice : t.voice} onClick={startVoice} className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors ${listening?'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900':'text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 dark:hover:text-slate-200'}`}>{listening ? <span className="mic-wave"><span /><span /><span /><span /><span /></span> : <Mic className="w-4 h-4"/>}</button>
+                    <GlassButton size="sm" pull={false} className="!h-8 !px-3 !text-[12.5px] !font-medium !gap-1.5" onClick={()=>setChatOpen(true)} aria-label={t.assistant} aria-expanded={chatOpen}><Sparkles size={13}/><span>{copy('AI 助手', 'AI help')}</span></GlassButton>
+                    <GlassButton size="sm" pull={false} material={listening ? 'tinted' : 'clear'} aria-label={listening ? t.stopVoice : t.voice} aria-pressed={listening} onClick={startVoice} className={`!w-8 !h-8 !p-0 ${listening ? '!bg-[#ff3b30] !text-white ws-mic-btn-live' : ''}`}>{listening ? <span className="mic-wave"><span /><span /><span /><span /><span /></span> : <Mic className="w-4 h-4"/>}</GlassButton>
                     {isBusy ? (
-                      <button type="button" aria-label={copy('暂停运行', 'Pause')} title={copy('暂停运行', 'Pause')} onClick={pauseTask} className="ws-stop-btn"><Square className="w-3.5 h-3.5" fill="currentColor"/></button>
+                      <GlassButton key="bottom-pause-btn" size="sm" pull={false} material="tinted" aria-label={copy('暂停运行', 'Pause')} title={copy('暂停运行', 'Pause')} onClick={() => { pauseTask(); }} className="!w-8 !h-8 !p-0 !bg-slate-900 !text-white dark:!bg-white dark:!text-slate-900"><Square className="w-3.5 h-3.5" fill="currentColor"/></GlassButton>
                     ) : (
-                      <button type="button" aria-label={t.send} onClick={handleSend} disabled={!canSend} className="ws-send-btn"><Send className="w-4 h-4 -translate-x-[0.5px] translate-y-[0.5px]"/></button>
+                      <GlassButton key="bottom-send-btn" size="sm" pull={false} material={canSend ? 'tinted' : 'clear'} aria-label={t.send} onClick={() => { void handleSend(); }} disabled={!canSend} className={`!w-8 !h-8 !p-0 ${canSend ? '!bg-[#007aff] !text-white' : ''}`}><Send className="w-4 h-4 -translate-x-[0.5px] translate-y-[0.5px]"/></GlassButton>
                     )}
                   </div>
                   </div>

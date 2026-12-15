@@ -1431,6 +1431,52 @@
   margin: 0;
 }
 
+/* ── Bottom Closing CTA Banner (Obsidian Monochrome + B&W X-Ray Chip Lens + LeiBox Hold-to-Burn) ── */
+.lp-closing.lp-closing-burn {
+  position: relative;
+  width: 100%;
+  height: 340px;
+  --motion-height: 340px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 26px;
+  background: linear-gradient(150deg, #111112 0%, #19191b 52%, #0e0e10 100%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 28px 64px -22px rgba(20, 20, 19, 0.42);
+}
+
+.lp-closing.lp-closing-burn::before {
+  display: none;
+}
+
+.lp-closing.lp-closing-burn .lp-closing-xray {
+  z-index: 4;
+  opacity: 1;
+  transition: opacity 220ms ease;
+}
+
+.lp-closing.lp-closing-burn.is-burning-active .lp-closing-xray {
+  opacity: 0;
+}
+
+.lp-closing-burn-frame,
+.lp-closing-burn-frame > .motion-frame {
+  position: relative;
+  z-index: 1;
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 100% !important;
+  border-radius: inherit;
+}
+
+@media (max-width: 640px) {
+  .lp-closing.lp-closing-burn {
+    height: 380px;
+    --motion-height: 380px;
+    border-radius: 22px;
+  }
+}
+
 /* ── Bottom Closing CTA Banner (Pure Monochrome Obsidian for True B&W Cursor Inversion) ── */
 .lp-closing {
   position: relative;
@@ -1627,4 +1673,191 @@
   .lp-btn-prime::before, .lp-aurora-orb, .lp-marquee-track {
     animation: none !important;
   }
+}
+
+
+/* ================================================================
+   Landing Page — Complete Obsidian Silicon Dark Mode (.dark)
+   ================================================================ */
+.dark .lp-root {
+  --lp-bg: #0b0c10;
+  --lp-surface: #13151c;
+  --lp-card: #151821;
+  --lp-footer: #0e1015;
+  --lp-ink: #f4f4f6;
+  --lp-ink-2: #a1a1aa;
+  --lp-ink-3: #71717a;
+  --lp-line: rgba(255, 255, 255, 0.09);
+  --lp-accent: #38bdf8;
+  background-color: #0b0c10;
+  color: #f4f4f6;
+}
+
+.dark .lp-aurora-orb-1 {
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.16) 0%, rgba(37, 99, 235, 0.08) 45%, transparent 72%);
+}
+.dark .lp-aurora-orb-2 {
+  background: radial-gradient(circle, rgba(217, 119, 6, 0.12) 0%, rgba(168, 85, 247, 0.08) 45%, transparent 72%);
+}
+.dark .lp-aurora-orb-3 {
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.12) 0%, rgba(99, 102, 241, 0.08) 48%, transparent 72%);
+}
+
+.dark .lp-nav {
+  background: rgba(11, 12, 16, 0.56);
+  border-bottom-color: rgba(255, 255, 255, 0.06);
+}
+.dark .lp-nav.is-scrolled {
+  background: rgba(11, 12, 16, 0.86);
+  border-bottom-color: rgba(255, 255, 255, 0.1);
+  box-shadow: 0 10px 30px -16px rgba(0, 0, 0, 0.78);
+}
+.dark .lp-nav-progress-pill {
+  background: rgba(22, 25, 34, 0.82);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #cbd5e1;
+}
+.dark .lp-nav-progress-pct {
+  color: #f8fafc;
+}
+.dark .lp-scroll-track {
+  background: rgba(255, 255, 255, 0.07);
+}
+.dark .lp-nav img[src*="LOGO4"] {
+  filter: invert(1) hue-rotate(180deg) brightness(1.18);
+}
+.dark .lp-nav-link {
+  color: #cbd5e1;
+}
+.dark .lp-nav-link:hover {
+  color: #ffffff;
+}
+.dark .lp-nav-link::after {
+  background: #38bdf8;
+}
+.dark .lp-nav-progress {
+  color: #94a3b8;
+}
+
+.dark .lp-hero-title,
+.dark .lp-hero-brand,
+.dark .lp-title-nexus {
+  color: #f8fafc;
+}
+.dark .lp-hero-copilot,
+.dark .lp-title-copilot {
+  color: #94a3b8;
+}
+.dark .lp-hero-subtitle {
+  color: #a1a1aa;
+}
+
+.dark .lp-command-prefix {
+  color: #38bdf8;
+}
+.dark .lp-command-text {
+  color: #e2e8f0;
+}
+.dark .lp-copy-pill {
+  color: #cbd5e1;
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+.dark .lp-copy-pill:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.dark .lp-btn-kinetic {
+  color: #e2e8f0;
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+.dark .lp-btn-kinetic::before {
+  background: #f8fafc;
+}
+.dark .lp-btn-kinetic:hover {
+  color: #0b0c10;
+  border-color: #f8fafc;
+}
+
+.dark .lp-btn-prime-face {
+  background: #f8fafc;
+  color: #0b0c10;
+}
+.dark .lp-btn-prime:hover .lp-btn-prime-face {
+  background: #ffffff;
+}
+
+.dark .lp-scroll-cue {
+  color: #71717a;
+}
+.dark .lp-scroll-cue:hover {
+  color: #e2e8f0;
+}
+
+.dark .lp-marquee-wrap {
+  background: rgba(255, 255, 255, 0.025);
+  border-color: rgba(255, 255, 255, 0.07);
+}
+.dark .lp-marquee-item {
+  color: #94a3b8;
+}
+
+.dark .lp-showcase-card,
+.dark .lp-feature-card,
+.dark .lp-step-card,
+.dark .lp-metric-card,
+.dark .lp-arch-card,
+.dark .lp-pipeline-card {
+  background: rgba(21, 24, 34, 0.74);
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  border-color: rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 16px 38px -14px rgba(0, 0, 0, 0.65);
+}
+.dark .lp-pipeline-card.is-beat,
+.dark .lp-pipeline-card:hover {
+  background: rgba(31, 36, 52, 0.90);
+  border-color: rgba(56, 189, 248, 0.44);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 18px 40px -14px rgba(56, 189, 248, 0.22), 0 8px 20px -6px rgba(0, 0, 0, 0.72);
+}
+.dark .lp-pipeline-card h3 {
+  color: #f8fafc;
+}
+.dark .lp-pipeline-card p {
+  color: #94a3b8;
+}
+.dark .lp-eyebrow {
+  color: #94a3b8;
+}
+.dark .lp-section-desc {
+  color: #a1a1aa;
+}
+.dark .lp-showcase-tag,
+.dark .lp-showcase-chip {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.11);
+  color: #cbd5e1;
+}
+.dark .lp-showcase-title,
+.dark .lp-section-title,
+.dark .lp-step-title {
+  color: #f8fafc;
+}
+.dark .lp-showcase-text,
+.dark .lp-section-subtitle,
+.dark .lp-step-desc {
+  color: #a1a1aa;
+}
+
+.dark .lp-footer {
+  background: #0e1015;
+  border-top-color: rgba(255, 255, 255, 0.08);
+}
+.dark .lp-footer-link {
+  color: #94a3b8;
+}
+.dark .lp-footer-link:hover {
+  color: #f8fafc;
 }
