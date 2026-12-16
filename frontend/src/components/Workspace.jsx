@@ -28,9 +28,13 @@ import StatusMessage from './StatusMessage';
 import MessageRail from './MessageRail';
 import ProviderModelPicker from './ProviderModelPicker';
 import WorkflowMessage from './WorkflowMessage';
-import DefectCard from './DefectCard';
+import DiagnosticMatrix from './DiagnosticMatrix';
+import AsciiSharkSchool from './AsciiSharkSchool';
+import KineticHeroTitle from './KineticHeroTitle';
 import CopyButton from './CopyButton';
+import { backendToFrontendIR } from '../data/irConverter.js';
 import IRChangeSummary from './IRChangeSummary';
+import LogicAnalyzerWaveform from './LogicAnalyzerWaveform';
 import FSMDetails, { ModuleNameEditor } from './FSMDetails';
 import AIChatPanel from './AIChatPanel';
 import './WorkspacePremium.css';
@@ -39,7 +43,7 @@ import {
   Sparkles, ArrowRight, ArrowUpRight, CheckCircle2, FileCode2, FileJson, Image as ImageIcon, Trash2, Pin, PinOff,
   Moon, Sun, Plus, Folder, FolderOpen, FolderPlus, HardDrive, Mic, Send, Loader2, Cpu, Square, Play,
   PanelLeftClose, PanelLeft, PanelRightClose, PanelRight, Check, StopCircle, Pencil, RefreshCw, Bot, Download,
-  Cable, Clock, ArrowLeftRight, Shield, StickyNote, AlertCircle, AlertTriangle, X, XCircle, Search, Settings, ChevronDown, ChevronRight, Info, Workflow, Zap, MoreVertical, Copy
+  Cable, Clock, ArrowLeftRight, Shield, StickyNote, AlertCircle, AlertTriangle, X, XCircle, Search, Settings, ChevronDown, ChevronRight, Info, Workflow, Zap, MoreVertical, Copy, CornerDownRight
 } from 'lucide-react';
 
 const promptPool = [
@@ -117,12 +121,12 @@ function GenerationModePicker({ mode, onChange, disabled, lang }) {
       <GlassDropdownMenu>
         <GlassDropdownMenuTrigger
           disabled={disabled}
-          className="!h-8 !px-3.5 !text-[12.5px] !font-medium !gap-1.5"
+          className="!h-8 !px-2.5 !text-[12px] !font-medium !gap-1"
           aria-label={`${copy('生成模式：', 'Generation mode: ')}${copy(...selected.label)}`}
         >
-          <SelectedIcon size={14} />
+          <SelectedIcon size={13} />
           <span>{copy(...selected.label)}</span>
-          <ChevronDown size={13} className="shrink-0 opacity-60" />
+          <ChevronDown size={12} className="shrink-0 opacity-60" />
         </GlassDropdownMenuTrigger>
         <GlassDropdownMenuContent
           align="center"
@@ -226,7 +230,7 @@ function IRHelpTooltip({ title, text }) {
 
 export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 'system', onThemeChange, onOpenSettings, storageConfig = null, storageError = '', onReady }) {
   const copy = workspaceCopy(lang);
-  const { state, updateMessage, sessionId, sessions, sessionReady, sessionError, switchSession, updateSessions, setWorkspaceUI, isSessionVisible: isSessionCurrent, setSaveDestination, submitNL, generateDirectRTL, runStaticCheck, pauseTask, autoFixIR, generateRTL, generateTB, undoFix, updateInterface, updateTimingFSM, updateControlData, updateConstraint, setNotes, setExceptionLogic, ignoreDefect } = useNexus();
+  const { state, addMessage, updateMessage, sessionFetch, applyIRFix, beginRepair, endRepair, isRevisionCurrent, sessionId, sessions, sessionReady, sessionError, switchSession, updateSessions, setWorkspaceUI, isSessionVisible: isSessionCurrent, setSaveDestination, submitNL, generateDirectRTL, runStaticCheck, pauseTask, autoFixIR, generateRTL, generateTB, runSim, undoFix, updateInterface, updateTimingFSM, updateControlData, updateConstraint, setNotes, setExceptionLogic, ignoreDefect } = useNexus();
   const input = state.workspaceUI?.input || '';
   const inputRef = useRef(input);
   inputRef.current = input;
@@ -234,7 +238,7 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
   const directRun = state.workspaceUI?.directRun || false;
   const rtlLanguage = state.workspaceUI?.rtlLanguage || 'verilog';
   const languagePicker = <GlassSelect id="workspace-rtl-language" label={copy('RTL 语言', 'RTL language')} value={rtlLanguage}
-    onChange={value => setWorkspaceUI({ rtlLanguage: value })} disabled={state.isProcessing || state.simRunning} className="text-xs"
+    onChange={value => setWorkspaceUI({ rtlLanguage: value })} disabled={state.isProcessing || state.simRunning} className="text-[12px] !h-8 !px-2.5"
     options={[{ value: 'verilog', label: 'Verilog' }, { value: 'systemverilog', label: 'SystemVerilog' }]} />;
   const setInput = useCallback(value => setWorkspaceUI({ input: typeof value === 'function' ? value(inputRef.current) : value }), [setWorkspaceUI]);
   const setGenerationMode = value => setWorkspaceUI({ generationMode: value });
@@ -270,6 +274,7 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
   const [searchOpen, setSearchOpen] = useState(false);
   const [editingMsg, setEditingMsg] = useState(null);
   const [manualCards, setManualCards] = useState({});
+  const [assistantQuote, setAssistantQuote] = useState(null);
   const [showIRPanel, setShowIRPanel] = useState(false);
   const [irExportMenuOpen, setIrExportMenuOpen] = useState(false);
   const [irImageExporting, setIrImageExporting] = useState(false);
@@ -304,6 +309,7 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
   useEffect(() => {
     importSequence.current += 1;
     setImporting(false); setImportNotice(null); setAttachedFiles([]); setPreviewFileId(null); setManualCards(state.workspaceUI?.manualCards || {}); setEditingMsg(null);
+    setAssistantQuote(null);
     setShowIRPanel(Boolean(state.interfaceDefs?.length)); setChatOpen(false);
     setSaveResults({}); setExportIntent(null); setExportChoice(false); setExportError('');
     setIrExportMenuOpen(false); setIrImageExporting(false);
@@ -395,6 +401,7 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
     recheck: copy('再次检查', 'Check again'),
     generateRTL: copy('生成RTL', 'Generate RTL'),
     generateTB: copy('生成TB', 'Generate TB'),
+    runSim: copy('运行仿真', 'Run Sim'),
     copy: copy('复制', 'Copy'),
     copyCode: copy('复制代码', 'Copy code'),
     download: copy('下载', 'Download'),
@@ -502,6 +509,144 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
     return () => window.removeEventListener('keydown', handler);
   },[]);
 
+
+  const applyMatrixFix = useCallback(async (items, solutionByDefectId, { userReceipt = '', targetTitle = '' } = {}) => {
+    if (!items?.length || !beginRepair()) return false;
+    const revision = state.irRevision;
+    if (userReceipt) {
+      addMessage('user', userReceipt);
+    }
+    const label = targetTitle || (items.length === 1 ? items[0].title : copy(`${items.length} 项静态检查决策`, `${items.length} static check decisions`));
+    const normalizedSolutions = {};
+    for (const d of items) {
+      const sol = typeof solutionByDefectId === 'function'
+        ? solutionByDefectId(d)
+        : (typeof solutionByDefectId === 'string'
+            ? solutionByDefectId
+            : (solutionByDefectId?.[d.id] || ''));
+      if (sol) normalizedSolutions[d.id] = sol;
+    }
+    const appliedText = typeof solutionByDefectId === 'string'
+      ? solutionByDefectId
+      : items.length === 1 && normalizedSolutions[items[0].id]
+        ? normalizedSolutions[items[0].id]
+        : '';
+    const eventId = addMessage('assistant', copy(`正在修复「${label}」…`, `Applying fix: ${label}…`), {
+      kind: 'progress',
+      operation: 'card-fix',
+      revision,
+      status: 'pending',
+    });
+    let ok = false;
+    try {
+      const backendIR = frontendToBackendIR(state);
+      const defectsPayload = items.map(d => {
+        const sol = normalizedSolutions[d.id] || `${d.title}: ${d.description || ''}`;
+        return {
+          type: d.type,
+          title: d.title,
+          description: d.description,
+          clarification_needed: d.clarificationQuestion || '',
+          suggestions: [sol],
+        };
+      });
+      const res = await sessionFetch(`${state.apiUrl}/auto-fix`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          api_url: state.llmApiUrl,
+          api_key: state.llmApiKey,
+          model_name: state.llmModelName,
+          api_protocol: state.llmApiProtocol,
+          ir: backendIR,
+          defects: defectsPayload,
+        }),
+      });
+      const data = await res.json();
+      if (!isSessionCurrent()) return false;
+      if (res.ok && data.status === 'success' && data.fixed_ir) {
+        applyIRFix(backendToFrontendIR(data.fixed_ir), items[0].id, revision, eventId, {
+          defectIds: items.map(item => item.id),
+          targetTitle: label,
+          appliedSolution: appliedText,
+          solutionByDefectId: normalizedSolutions,
+        });
+        ok = true;
+      } else if (isRevisionCurrent(revision)) {
+        updateMessage(eventId, revision, {
+          status: 'error',
+          content: copy('修复失败，请在检查矩阵中重试或调整自定义建议。', 'Repair failed. Retry from the matrix or adjust your custom instruction.'),
+        });
+      }
+    } catch (error) {
+      console.error('matrix auto-fix error:', error);
+      if (isSessionCurrent() && isRevisionCurrent(revision)) {
+        updateMessage(eventId, revision, {
+          status: 'error',
+          content: copy('修复请求失败，请检查网络或重试。', 'Repair request failed. Check connection and retry.'),
+        });
+      }
+    } finally {
+      endRepair();
+    }
+    return ok;
+  }, [state, beginRepair, endRepair, addMessage, updateMessage, sessionFetch, isSessionCurrent, isRevisionCurrent, applyIRFix, copy]);
+
+  const handleAnalyzeAdvice = useCallback(async (defect, advice) => {
+    if (!advice?.trim()) return null;
+    try {
+      const backendIR = frontendToBackendIR(state);
+      const res = await sessionFetch(`${state.apiUrl}/analyze-fix`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          api_url: state.llmApiUrl,
+          api_key: state.llmApiKey,
+          model_name: state.llmModelName,
+          api_protocol: state.llmApiProtocol,
+          ir: backendIR,
+          defect: {
+            type: defect.type,
+            title: defect.title,
+            description: defect.description,
+            clarification_needed: defect.clarificationQuestion || '',
+            suggestions: defect.options || [],
+          },
+          user_solution: advice,
+        }),
+      });
+      const data = await res.json();
+      if (!isSessionCurrent()) return null;
+      return data.status === 'success'
+        ? data
+        : { verdict: 'error', analysis: copy('AI 评估失败，你仍可直接点击「按此要求修改 IR」。', 'Evaluation failed. You can still apply your instruction directly.') };
+    } catch (error) {
+      return { verdict: 'error', analysis: error.message || copy('网络错误', 'Network error') };
+    }
+  }, [state, sessionFetch, isSessionCurrent, copy]);
+
+  // 跳转到右侧 AI 助手问答抽屉（仅问答解惑，绝不修改 IR）
+  const handleAskAssistant = useCallback(group => {
+    const defect = group.primary;
+    const title = group.isGroup ? `${group.ruleKey}（${group.items.length} 项）` : defect.title;
+    setAssistantQuote({
+      title,
+      description: defect.description || defect.clarificationQuestion || '',
+      options: Array.isArray(defect.options) ? defect.options.slice(0, 6) : [],
+    });
+    setChatOpen(true);
+  }, []);
+
+  const handleCommitDecisions = useCallback(async decisions => {
+    if (!decisions?.length) return;
+    const solutionMap = Object.fromEntries(decisions.map(({ defect, solution }) => [defect.id, solution]));
+    const batchTitle = decisions.length === 1
+      ? decisions[0].defect.title
+      : copy(`批量决策（${decisions.length} 项）`, `Batch decisions (${decisions.length})`);
+    await applyMatrixFix(decisions.map(d => d.defect), solutionMap, {
+      targetTitle: batchTitle,
+    });
+  }, [applyMatrixFix, copy]);
 
   const handleSend = async () => {
     const typed = input.trim();
@@ -872,8 +1017,29 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
     navigateIR(resolveIRTarget(rowId, state));
   };
 
+  const inferIRTarget = useCallback((defect, currentState) => {
+    const direct = resolveIRTarget(defect?.relatedField, currentState);
+    if (direct) return direct;
+    const textBlob = `${defect?.title || ''} ${defect?.description || ''}`;
+    if (/模块名|module.?name|unnamed_module/i.test(textBlob)) return 'module_name';
+    if (/位宽|符号|端口|信号|interface|cdc|signed|width|direction/i.test(textBlob)) {
+      const sig = (currentState.interfaceDefs || []).find(r => r.signalName && new RegExp(`\\b${r.signalName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(textBlob));
+      return sig?.id || 'interface_def';
+    }
+    if (/状态|fsm|时钟|复位|pipeline|clock|reset/i.test(textBlob)) {
+      const hasFsm = Boolean(currentState.fsmDetails?.fsm_states?.length || currentState.fsmDetails?.fsm_transitions?.length);
+      return hasFsm ? 'timing_fsm' : 'timing_fsm_legacy';
+    }
+    if (/触发|数据通路|trigger|datapath|data.?path/i.test(textBlob)) return 'control_data_flow';
+    if (/溢出|约束|constraint|overflow|latency/i.test(textBlob)) return currentState.constraints?.[0]?.id || 'constraints';
+    if (/异常|exception/i.test(textBlob)) return 'exception_logic';
+    if (/注释|note/i.test(textBlob)) return 'notes';
+    return 'module_name';
+  }, []);
+
   const DimSection = ({ icon, iconBg = 'bg-slate-100 dark:bg-slate-800', title, columns, data, getValues, getFields, emptyHint, target, tooltip }) => (
-    <div data-ir-target={target} className="ws-ir-card">
+    <div data-glass-host="" data-ir-target={target} className="ws-ir-card rounded-[16px]">
+      <GlassLayer material="clear" tint={0.5} blur={3.5} swell={false} pull={false} restHeight={52} optics={COMPOSER_GLASS_OPTICS} />
       <div className="ws-ir-card-header">
         <span className={`ws-ir-icon-badge ${iconBg}`}>{icon}</span>
         <span className="text-[12px] font-semibold tracking-tight text-slate-800 dark:text-slate-100 truncate">{title}</span>
@@ -883,7 +1049,7 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
       </div>
       {(data||[]).length>0 ? (
         <table className="w-full table-fixed text-[11.5px]">
-          <thead><tr className={`border-b ${border}`}>{columns.map((c,i)=><th key={i} className={`text-left px-2.5 py-1.5 font-medium ${text2}`}>{c}</th>)}</tr></thead>
+          <thead><tr className={`border-b ${border}`}>{columns.map((c,i)=><th key={i} className={`text-left px-1.5 py-1.5 font-medium ${text2}`}>{c}</th>)}</tr></thead>
           <tbody>
             {(data||[]).map(row => {
               const vals = getValues(row);
@@ -891,10 +1057,10 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
               const keys = Object.keys(fields);
               return (
                 <tr key={row.id} id={`workspace-ir-${row.id}`} data-ir-target={row.id} className={`border-b ${border} last:border-b-0 hover:bg-slate-50/80 dark:hover:bg-zinc-800/30 transition-colors group`}>
-                  {keys.map((k,i)=>(<td key={k} className="px-2.5 py-1.5">
-                    {k === 'signed' ? <GlassSelect id={`workspace-ir-${row.id}-signed`} label={copy(`${row.signalName} 符号类型`, `${row.signalName} signedness`)} value={row.signed === true ? 'true' : row.signed === false ? 'false' : ''}
+                  {keys.map((k,i)=>(<td key={k} className="px-1.5 py-1.5">
+                    {k === 'signed' ? <GlassSelect plain id={`workspace-ir-${row.id}-signed`} label={copy(`${row.signalName} 符号类型`, `${row.signalName} signedness`)} value={row.signed === true ? 'true' : row.signed === false ? 'false' : ''}
                       onChange={value => updateSectionField(row.id, { signed: value === '' ? null : value === 'true' })}
-                      className={`w-full min-w-0 text-xs ${state.highlightedCells?.[row.id]?.signed ? 'text-amber-700 dark:text-amber-300 font-semibold' : text}`}
+                      className={`ws-ir-signed-select w-full min-w-0 ${state.highlightedCells?.[row.id]?.signed ? 'text-amber-700 dark:text-amber-300 font-semibold' : text}`}
                       options={[{ value: '', label: copy('未指定', 'Unspecified') }, { value: 'true', label: copy('有符号', 'Signed') }, { value: 'false', label: copy('无符号', 'Unsigned') }]} />
                     : <input aria-label={`${row.id} ${columns[i]}`} value={vals[i]??''} onChange={e=>updateSectionField(row.id,{[k]:e.target.value})}
                       className={`w-full bg-transparent rounded-md px-1.5 py-0.5 text-xs border border-transparent group-hover:border-slate-300 dark:group-hover:border-zinc-600 focus:border-blue-500 focus:bg-white dark:focus:bg-zinc-800/70 focus:outline-none font-mono ${state.highlightedCells?.[row.id]?.[k] ? 'text-amber-700 dark:text-amber-300 font-semibold' : text}`} />}
@@ -1135,60 +1301,147 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
           <div className={`workspace-conversation min-w-0 flex-1 flex flex-col border-r ${border}`}>
             {activeProject && <div className="workspace-project-heading" role="status" aria-label={copy('当前项目', 'Current project')}><FolderOpen size={18}/><span title={activeProject.path}>{activeProject.name}</span></div>}
             {/* 顶部步骤条 Header Bar */}
-            <div className="ws-topbar shrink-0 h-12 relative flex items-center justify-center px-4">
-              <div className="ws-stage-track">
+            <div className="ws-topbar shrink-0 h-12 flex items-center justify-between gap-2 px-3">
+              <div data-glass-host="" className="ws-stage-track ws-stage-track-compact min-w-0 rounded-full">
+                <GlassLayer material="clear" tint={0.48} blur={3} swell={false} pull={false} restHeight={30} optics={COMPOSER_GLASS_OPTICS} />
                 {stages.map((s,i)=>(
-                  <div key={s.id} className="flex items-center">
+                  <div key={s.id} className="flex items-center shrink-0">
                     <div className={`ws-stage-pill ${currentStage===s.id ? 'is-active' : currentStage > s.id ? 'is-done' : ''}`}>
                       <span className="ws-stage-dot" />
                       {isProcessing&&currentStage===s.id?<Loader2 className="w-2.5 h-2.5 animate-spin text-[#007AFF] dark:text-[#0A84FF]"/>:null}
-                      <span>{copy(...s.label)}</span>
+                      <span className="whitespace-nowrap">{copy(...s.label)}</span>
                     </div>
-                    {i<3&&<ArrowRight className="w-2.5 h-2.5 mx-0.5 text-slate-300/80 dark:text-zinc-600" />}
+                    {i<3&&<ArrowRight className="w-2.5 h-2.5 mx-0.5 text-slate-300/80 dark:text-zinc-600 shrink-0" />}
                   </div>
                 ))}
               </div>
-              <div className="absolute right-3 flex items-center gap-2">
+              <div className="flex items-center gap-1.5 shrink-0">
+                <GlassButton
+                  size="sm"
+                  pull={false}
+                  material={chatOpen ? 'tinted' : 'clear'}
+                  onClick={() => setChatOpen(true)}
+                  aria-label={t.assistant}
+                  aria-expanded={chatOpen}
+                  title={copy('打开 AI 助手，对当前 IR 进行智能补全与诊断 (Ctrl+K)', 'Open AI Assistant for global IR completion & diagnostics (Ctrl+K)')}
+                  className={`ws-topbar-ai-btn !h-[30px] !px-3 !text-[12px] !font-medium !gap-1.5 ${chatOpen ? 'is-active' : ''}`}
+                >
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <span>{copy('AI 助手', 'AI Assistant')}</span>
+                </GlassButton>
                 <ThemeToggle
                   theme={isDark ? 'dark' : 'light'}
                   onThemeChange={next => onThemeChange?.(next)}
                 />
-                <button type="button" onClick={() => setShowIRPanel(!showIRPanel)}
-                  className={`ws-ir-toggle ${showIRPanel ? 'is-active' : ''}`}
-                  aria-expanded={showIRPanel} aria-controls="workspace-ir-panel"
-                  title={showIRPanel ? copy('折叠 IR 面板', 'Collapse IR panel') : copy('展开 IR 面板', 'Expand IR panel')}>
+                <GlassButton
+                  size="sm"
+                  pull={false}
+                  material={showIRPanel ? 'tinted' : 'clear'}
+                  onClick={() => setShowIRPanel(!showIRPanel)}
+                  className={`ws-ir-toggle !h-[30px] !px-2.5 !text-[12px] !font-medium !gap-1.5 ${showIRPanel ? 'is-active' : ''}`}
+                  aria-expanded={showIRPanel}
+                  aria-controls="workspace-ir-panel"
+                  title={showIRPanel ? copy('折叠 IR 面板', 'Collapse IR panel') : copy('展开 IR 面板', 'Expand IR panel')}
+                >
                   <span className="hidden sm:inline">IR</span>
                   {showIRPanel ? <PanelRightClose className="w-3.5 h-3.5" /> : <PanelRight className="w-3.5 h-3.5" />}
-                </button>
+                </GlassButton>
               </div>
             </div>
             {/* 内容区域 - 居中显示 */}
             <div className="workspace-message-area ws-welcome-stage">
             {!hasSent && <div className="ws-welcome-ambient" aria-hidden="true" />}
+            {!hasSent && <AsciiSharkSchool dark={isDark} />}
             <MessageRail lang={lang} messages={hasSent ? state.messages : []} sessionId={sessionId} />
             <div id="workspace-message-scroll" className={`workspace-message-scroll flex-1 min-h-0 overflow-y-auto overflow-x-hidden ${(!hasSent) ? 'workspace-welcome flex items-center justify-center' : ''}`}>
               <div className={`mx-auto ${(!hasSent) ? 'max-w-2xl w-full px-4' : 'max-w-3xl px-4 py-4'}`}>
                 {(hasSent)?<div className="space-y-3">
-                {state.messages.map((msg,i)=>{const txt = workspaceMessageText(msg, lang);
+                {(() => {
+                  const checkEventIds = state.messages.filter(m => m.kind === 'check').map(m => m.id);
+                  const checkUserIds = state.messages.filter(m => m.role === 'user' && (m.uiAction === 'check' || m.content === '请开始静态检查')).map(m => m.id);
+                  const totalCheckEvents = checkEventIds.length;
+                  const totalCheckUsers = checkUserIds.length;
+
+                  // Group all `kind === 'fix'` messages belonging to the same check/RTL round segment
+                  // so consecutive repairs render as ONE clean summary bubble instead of stacking 4-5 identical bubbles.
+                  const fixGroupsByAnchorId = new Map();
+                  const suppressedFixIds = new Set();
+                  let currentSegmentFixes = [];
+                  const flushFixSegment = () => {
+                    if (currentSegmentFixes.length > 0) {
+                      const anchor = currentSegmentFixes.at(-1);
+                      fixGroupsByAnchorId.set(anchor.id, currentSegmentFixes);
+                      for (let k = 0; k < currentSegmentFixes.length - 1; k += 1) {
+                        suppressedFixIds.add(currentSegmentFixes[k].id);
+                      }
+                      currentSegmentFixes = [];
+                    }
+                  };
+                  for (const m of state.messages) {
+                    if (m.kind === 'fix') {
+                      currentSegmentFixes.push(m);
+                    } else if (m.kind === 'check' || m.kind === 'rtl' || m.kind === 'tb') {
+                      flushFixSegment();
+                    }
+                  }
+                  flushFixSegment();
+                  const lastFixAnchorId = [...fixGroupsByAnchorId.keys()].at(-1) || null;
+                  const hasActiveUndoableFix = (state.irFixHistory || []).some(e => !e.undone) || Boolean(state.irSnapshotBeforeFix);
+
+                  return state.messages.map((msg,i)=>{const txt = workspaceMessageText(msg, lang);
                   if (msg.operation === 'card-fix' && msg.kind !== 'fix') return null;
-                  if (msg.kind === 'fix') return <div key={msg.id} data-message-id={msg.id}><IRChangeSummary lang={lang} report={msg.report} currentRevision={state.irRevision} onView={viewIRChange} onUndo={undoFix} canUndo={!!state.irSnapshotBeforeFix && state.lastIRFix?.revision === msg.revision && !state.rtlCode && !isBusy} busy={isBusy}/></div>;
+                  if (msg.kind === 'fix') {
+                    if (suppressedFixIds.has(msg.id)) return null;
+                    const groupMsgs = fixGroupsByAnchorId.get(msg.id) || [msg];
+                    const isLatestRound = msg.id === lastFixAnchorId;
+                    return (
+                      <div key={msg.id} data-message-id={msg.id}>
+                        <IRChangeSummary
+                          lang={lang}
+                          report={msg.report}
+                          roundReports={groupMsgs.map(m => m.report).filter(Boolean)}
+                          isLatestRound={isLatestRound}
+                          currentRevision={state.irRevision}
+                          onUndo={undoFix}
+                          canUndo={isLatestRound && hasActiveUndoableFix && !state.rtlCode && !isBusy}
+                          busy={isBusy}
+                        />
+                      </div>
+                    );
+                  }
                   if (msg.kind) {
                     const current = msg.revision === state.irRevision;
                     const activeCheck = msg.kind === 'check' && msg.id === state.checkEventId && current && !state.rtlCode;
                     const latestCheck = msg.kind === 'check' && msg.id === state.checkEventId && !state.rtlCode;
+                    const checkRoundIdx = msg.kind === 'check' ? checkEventIds.indexOf(msg.id) + 1 : 0;
+                    const isLatestCheckRound = checkRoundIdx > 0 && checkRoundIdx === totalCheckEvents;
+                    const checkRoundBadge = checkRoundIdx > 0 ? (
+                      <span className={`ws-check-round-badge ${isLatestCheckRound ? 'is-latest' : 'is-past'}`}>
+                        {isLatestCheckRound
+                          ? copy(`第 ${checkRoundIdx} 轮 · 最新`, `Round #${checkRoundIdx} · Latest`)
+                          : copy(`第 ${checkRoundIdx} 轮 · 历史`, `Round #${checkRoundIdx} · Past`)}
+                      </span>
+                    ) : null;
                     const historical = !current || (msg.id !== timelineLatest && !activeCheck);
                     const retry = current && !isProcessing && !state.simRunning ? msg.kind === 'tb' ? generateTB : msg.kind === 'rtl' ? (msg.direct ? (!irLocked && msg.id === timelineLatest ? () => generateDirectRTL(state.nlInput || state.messages.find(m => m.role === 'user')?.content || '') : null) : !state.generateLocked ? requestGenerateRTL : null) : msg.kind === 'check' ? runStaticCheck : msg.operation === 'ir' ? (!irLocked && msg.id === timelineLatest ? () => submitNL(msg.requestText) : null) : msg.operation === 'fix' ? autoFixIR : null : null;
                     const checkDefects = msg.kind === 'check' && msg.status === 'complete'
                       ? (latestCheck ? (state.defects || []) : (msg.defects || []))
                       : [];
                     const checkIdx = checkDefects.length ? state.messages.findIndex(m => m.id === msg.id) : -1;
-                    const repairedIds = new Set(
-                      checkIdx >= 0
-                        ? state.messages.slice(checkIdx + 1)
-                          .filter(m => m.kind === 'fix' && m.report?.defectId && !m.report?.undone)
-                          .map(m => m.report.defectId)
-                        : []
-                    );
+                    const fixMessagesAfterCheck = checkIdx >= 0
+                      ? state.messages.slice(checkIdx + 1)
+                        .filter(m => m.kind === 'fix' && !m.report?.undone && (m.report?.changes?.length > 0))
+                      : [];
+                    const repairReportsByDefectId = new Map();
+                    for (const fixMsg of fixMessagesAfterCheck) {
+                      const ids = fixMsg.report?.defectIds?.length
+                        ? fixMsg.report.defectIds
+                        : (fixMsg.report?.defectId ? [fixMsg.report.defectId] : []);
+                      for (const id of ids) {
+                        repairReportsByDefectId.set(id, fixMsg.report);
+                      }
+                    }
+                    const repairedIds = new Set(repairReportsByDefectId.keys());
                     const checkHeadingAction = checkDefects.length > 0 ? (
                       <CopyButton
                         lang={lang}
@@ -1202,10 +1455,27 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                       </CopyButton>
                     ) : null;
                     const body = <>
-                      {msg.kind === 'check' && msg.status === 'complete' && (() => {
-                        const cards = latestCheck ? (state.defects || []) : [];
-                        return <>{cards.map(d => { const key = `${sessionId}-${msg.id}-${d.id}`; return <DefectCard lang={lang} key={key} defect={d} historical={!latestCheck} repaired={repairedIds.has(d.id)} manualState={manualCards[key]} onManualStart={() => { setManualCards(previous => ({ ...previous, [key]: previous[key] || 'editing' })); setWorkspaceUI({ manualCards: { ...manualCards, [key]: manualCards[key] || 'editing' } }); }} onManualDone={() => { setManualCards(previous => ({ ...previous, [key]: 'done' })); setWorkspaceUI({ manualCards: { ...manualCards, [key]: 'done' } }); }} onJump={()=>{setShowIRPanel(true);navigateIR(resolveIRTarget(d.relatedField,state));}}/>; })}{!latestCheck && !cards.length && !!msg.defects?.length && <details><summary className="text-xs text-slate-500 cursor-pointer">{copy(`历史检查 · ${msg.defects.length} 项`, `Past check · ${msg.defects.length} ${msg.defects.length === 1 ? 'issue' : 'issues'}`)}</summary><ul className="text-xs text-slate-500 mt-2">{msg.defects.map(d=><li key={d.id}>{d.type === 'fatal' ? copy('致命', 'Fatal') : copy('警告', 'Warning')} · {d.title}</li>)}</ul></details>}</>;
-                      })()}
+                      {msg.kind === 'check' && msg.status === 'complete' && checkDefects.length > 0 && (
+                        <DiagnosticMatrix
+                          key={`${sessionId}-${msg.id}`}
+                          defects={checkDefects}
+                          repairedIds={repairedIds}
+                          repairReportsByDefectId={repairReportsByDefectId}
+                          irFixHistory={state.irFixHistory || []}
+                          historical={!latestCheck}
+                          roundNumber={checkRoundIdx || null}
+                          busy={isBusy}
+                          lang={lang}
+                          onJump={d => { setShowIRPanel(true); navigateIR(inferIRTarget(d, state)); }}
+                          onViewIRChange={viewIRChange}
+                          onUndoFix={undoFix}
+                          onIgnore={defectId => ignoreDefect(defectId)}
+                          onAdoptFix={(items, solution, meta) => applyMatrixFix(items, solution, meta)}
+                          onAnalyzeAdvice={handleAnalyzeAdvice}
+                          onAskAssistant={handleAskAssistant}
+                          onCommitDecisions={handleCommitDecisions}
+                        />
+                      )}
                       {msg.code && (
                         <details open={!historical} className="ws-code-card">
                           <summary className="ws-code-header">
@@ -1224,15 +1494,41 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                         </details>
                       )}</>;
                     const save = saveResults[msg.id] || msg.saveResult;
-                    return <div key={msg.id} data-message-id={msg.id}><WorkflowMessage lang={lang} kind={msg.kind} status={msg.status} text={txt} headingAction={checkHeadingAction} failedCheck={msg.kind === 'check' && msg.status === 'complete' && !msg.passed} warningCheck={msg.warning || (msg.kind === 'check' && msg.status === 'complete' && msg.passed && msg.defects?.some(d => d.type === 'warning'))} onRetry={retry} busy={isProcessing || state.simRunning}>{body}{save && <div role={save.status === 'error' ? 'alert' : 'status'} className={`ws-save-badge ${save.status === 'error' ? 'is-error' : save.status === 'success' ? 'is-success' : ''}`}><p>{save.status === 'success' ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : save.status === 'error' ? <AlertCircle className="w-3.5 h-3.5 shrink-0" /> : <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />}<span>{workspaceSaveText(save, lang)}</span></p>{save.status === 'error' && <div className="ws-save-badge-actions"><button type="button" onClick={() => void persist(msg.id, save.destination, save.bundle, true)}>{copy('重新授权并重试保存', 'Authorize again and retry')}</button><button type="button" onClick={() => { setExportIntent(save.bundle); setExportChoice(true); }}>{copy('选择文件夹 / 后端默认保存', 'Choose folder or backend default')}</button></div>}</div>}</WorkflowMessage></div>;
+                    return <div key={msg.id} data-message-id={msg.id}><WorkflowMessage lang={lang} kind={msg.kind} status={msg.status} text={txt} roundBadge={checkRoundBadge} headingAction={checkHeadingAction} failedCheck={msg.kind === 'check' && msg.status === 'complete' && !msg.passed} warningCheck={msg.warning || (msg.kind === 'check' && msg.status === 'complete' && msg.passed && msg.defects?.some(d => d.type === 'warning'))} onRetry={retry} busy={isProcessing || state.simRunning}>{body}{save && <div role={save.status === 'error' ? 'alert' : 'status'} className={`ws-save-badge ${save.status === 'error' ? 'is-error' : save.status === 'success' ? 'is-success' : ''}`}><p>{save.status === 'success' ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : save.status === 'error' ? <AlertCircle className="w-3.5 h-3.5 shrink-0" /> : <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />}<span>{workspaceSaveText(save, lang)}</span></p>{save.status === 'error' && <div className="ws-save-badge-actions"><button type="button" onClick={() => void persist(msg.id, save.destination, save.bundle, true)}>{copy('重新授权并重试保存', 'Authorize again and retry')}</button><button type="button" onClick={() => { setExportIntent(save.bundle); setExportChoice(true); }}>{copy('选择文件夹 / 后端默认保存', 'Choose folder or backend default')}</button></div>}</div>}</WorkflowMessage></div>;
                   }
+                  const userCheckIdx = msg.role === 'user' && (msg.uiAction === 'check' || msg.content === '请开始静态检查')
+                    ? checkUserIds.indexOf(msg.id) + 1
+                    : 0;
+                  const userCheckLabel = userCheckIdx > 0
+                    ? (userCheckIdx === totalCheckUsers
+                        ? copy(`第 ${userCheckIdx} 次 · 最新`, `#${userCheckIdx} · Latest`)
+                        : copy(`第 ${userCheckIdx} 次`, `#${userCheckIdx}`))
+                    : '';
                   return(<div key={msg.id || i} data-message-id={msg.id}>
-                  <div className={`flex ${msg.role==='user'?'justify-end':'justify-start'} group`}>
+                  <div className={`flex flex-col ${msg.role==='user'?'items-end':'items-start'} group`}>
                     <div className={`max-w-[85%] px-4 py-2.5 relative ${msg.role==='user' ? 'ws-msg-user' : 'workspace-assistant-bubble border'}`}>
-                      {editingMsg===i?<textarea autoFocus defaultValue={txt} onKeyDown={e=>{if(e.key==='Escape')setEditingMsg(null)}} className="w-full bg-transparent outline-none resize-none text-sm"/>:msg.role==='user'?<p className="whitespace-pre-wrap break-words">{txt}</p>:<StatusMessage text={txt}/>}
+                      {editingMsg===i?<textarea autoFocus defaultValue={txt} onKeyDown={e=>{if(e.key==='Escape')setEditingMsg(null)}} className="w-full bg-transparent outline-none resize-none text-sm"/>:msg.role==='user'?(
+                        <p className="whitespace-pre-wrap break-words flex items-center gap-2 flex-wrap">
+                          {userCheckLabel && <span className="ws-user-round-tag">{userCheckLabel}</span>}
+                          <span>{txt}</span>
+                        </p>
+                      ):<StatusMessage text={txt}/>}
                     </div>
+                    {txt && (
+                      <div className={`ws-msg-hover-actions ${msg.role==='user' ? 'justify-end pr-1' : 'justify-start pl-1'}`}>
+                        <CopyButton
+                          lang={lang}
+                          getText={() => txt}
+                          className="ws-msg-copy-btn"
+                          iconClassName="w-3.5 h-3.5"
+                          title={copy('复制内容', 'Copy message')}
+                          copiedLabel={copy('已复制', 'Copied')}
+                        />
+                      </div>
+                    )}
                   </div>
-                  </div>);})}
+                  </div>);});
+                })()}
 
                 {/* RTL 代码块 */}
                 {state.rtlCode && !state.messages.some(m => m.kind === 'rtl') && (
@@ -1272,11 +1568,18 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                   </div>
                   </>
                 )}
+                {/* 仿真波形与日志（Logic Analyzer 风格） */}
+                {(state.waveformData || state.waveformUrl || state.simOutput) && (
+                  <LogicAnalyzerWaveform
+                    waveformData={state.waveformData}
+                    waveformUrl={state.waveformUrl}
+                    simOutput={state.simOutput}
+                    moduleName={state.moduleName}
+                    lang={lang}
+                  />
+                )}
               </div>:<div className="flex flex-col items-center w-full">
-                <div className="mb-9 text-center ws-hero-header">
-                  <h2 className="ws-hero-title">{t.welcomeTitle}</h2>
-                  <p className="ws-hero-subtitle max-w-md mx-auto">{t.describe}</p>
-                </div>
+                <KineticHeroTitle title={t.welcomeTitle} subtitle={t.describe} lang={lang} />
                 {/* 输入框 - 居中显示（LeiBox WebGL2 液态玻璃大框） */}
                 <div className="w-full max-w-2xl ws-welcome-composer-wrap">
                   <div data-glass-host="" className={`workspace-composer ws-composer-shell rounded-[26px] ${listening ? 'is-voice-active' : ''}`}>
@@ -1287,6 +1590,7 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                         { label:hasChecked ? t.recheck : t.check, ok: hasIR && state.generateLocked, action: runStaticCheck },
                         { label:t.generateRTL, ok: currentStage >= 3 && !state.generateLocked && !state.rtlCode, action: requestGenerateRTL },
                         { label:t.generateTB, ok: !directRun && !!state.rtlCode && !state.tbCode, action: generateTB },
+                        { label:t.runSim, ok: !!state.rtlCode && !!state.tbCode, action: runSim },
                       ].filter(p=>p.ok).map(p=>(
                         <button key={p.label} onClick={p.action} disabled={isProcessing}
                           className="ws-apple-action-btn">{p.label}</button>
@@ -1298,17 +1602,16 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                       <div className="workspace-composer-toolbar">
                       <GlassButton size="sm" pull={false} aria-label={t.importPrompt} title={t.importPrompt} onClick={()=>promptFileRef.current?.click()} disabled={importing || isProcessing || irLocked} className="!w-8 !h-8 !p-0 shrink-0"><Plus className="w-[16px] h-[16px]"/></GlassButton>
 
-                      <div className="flex items-center gap-1.5 min-w-0 flex-wrap justify-end">
-                        {generationMode === 'direct' && hasPromptContent && !isProcessing && !irLocked && languagePicker}
+                      <div className="flex items-center gap-1 min-w-0 flex-nowrap justify-end">
                         <ProviderModelPicker lang={lang} onConfigure={onConfigAPI} designFlow disabled={isProcessing || state.simRunning}/>
                         <GenerationModePicker lang={lang} mode={generationMode} onChange={setGenerationMode} disabled={isProcessing || irLocked}/>
-                        <span className="hidden sm:block w-px h-4 bg-slate-200/80 dark:bg-slate-700/80 mx-0.5" aria-hidden="true" />
-                        <GlassButton size="sm" pull={false} className="!h-8 !px-3 !text-[12.5px] !font-medium !gap-1.5" onClick={()=>setChatOpen(true)} aria-label={t.assistant} aria-expanded={chatOpen}><Sparkles size={13}/><span>{copy('AI 助手', 'AI help')}</span></GlassButton>
-                        <GlassButton size="sm" pull={false} material={listening ? 'tinted' : 'clear'} aria-label={listening ? t.stopVoice : t.voice} aria-pressed={listening} onClick={startVoice} className={`!w-8 !h-8 !p-0 ${listening ? '!bg-[#ff3b30] !text-white ws-mic-btn-live' : ''}`}>{listening ? <span className="mic-wave"><span /><span /><span /><span /><span /></span> : <Mic className="w-4 h-4"/>}</GlassButton>
+                        {generationMode === 'direct' && !isProcessing && !irLocked && languagePicker}
+                        <span className="hidden sm:block w-px h-4 bg-slate-200/80 dark:bg-slate-700/80 mx-0.5 shrink-0" aria-hidden="true" />
+                        <GlassButton size="sm" pull={false} material={listening ? 'tinted' : 'clear'} aria-label={listening ? t.stopVoice : t.voice} aria-pressed={listening} onClick={startVoice} className={`!w-8 !h-8 !p-0 shrink-0 ${listening ? '!bg-[#ff3b30] !text-white ws-mic-btn-live' : ''}`}>{listening ? <span className="mic-wave"><span /><span /><span /><span /><span /></span> : <Mic className="w-4 h-4"/>}</GlassButton>
                         {isBusy ? (
-                          <GlassButton key="hero-pause-btn" size="sm" pull={false} material="tinted" aria-label={copy('暂停运行', 'Pause')} title={copy('暂停运行', 'Pause')} onClick={() => { pauseTask(); }} className="!w-8 !h-8 !p-0 !bg-slate-900 !text-white dark:!bg-white dark:!text-slate-900"><Square className="w-3.5 h-3.5" fill="currentColor"/></GlassButton>
+                          <GlassButton key="hero-pause-btn" size="sm" pull={false} material="tinted" aria-label={copy('暂停运行', 'Pause')} title={copy('暂停运行', 'Pause')} onClick={() => { pauseTask(); }} className="ws-pause-active !w-8 !h-8 !p-0 shrink-0 !bg-slate-900 !text-white dark:!bg-white dark:!text-slate-900"><Square className="w-3.5 h-3.5" fill="currentColor"/></GlassButton>
                         ) : (
-                          <GlassButton key="hero-send-btn" size="sm" pull={false} material={canSend ? 'tinted' : 'clear'} aria-label={t.send} onClick={() => { void handleSend(); }} disabled={!canSend} className={`!w-8 !h-8 !p-0 ${canSend ? '!bg-[#007aff] !text-white' : ''}`}><Send className="w-4 h-4 -translate-x-[0.5px] translate-y-[0.5px]"/></GlassButton>
+                          <GlassButton key="hero-send-btn" size="sm" pull={false} material={canSend ? 'tinted' : 'clear'} aria-label={t.send} onClick={() => { void handleSend(); }} disabled={!canSend} className={`!w-8 !h-8 !p-0 shrink-0 ${canSend ? 'ws-send-active !bg-[#007aff] !text-white' : ''}`}><Send className="w-4 h-4 -translate-x-[0.5px] translate-y-[0.5px]"/></GlassButton>
                         )}
                       </div>
                       </div>
@@ -1353,23 +1656,6 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
             {/* 输入框 - 有消息时固定在底部 */}
             {hasSent && (
             <>
-
-            {/* 已忽略的缺陷 */}
-            {(state.defects||[]).filter(d=>d.ignored).length>0 && (
-              <div className="shrink-0 px-3 pb-1"><div className="max-w-3xl mx-auto">
-                <details className="group">
-                  <summary className="text-xs text-slate-400 cursor-pointer hover:text-slate-600 dark:hover:text-slate-300 py-1">{copy(`已忽略 ${(state.defects||[]).filter(d=>d.ignored).length} 项 ▸`, `${(state.defects||[]).filter(d=>d.ignored).length} ignored ▸`)}</summary>
-                  <div className="mt-1 space-y-1">
-                    {(state.defects||[]).filter(d=>d.ignored).map(d=>(
-                      <div key={d.id} className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 text-xs">
-                        <span className="text-slate-400 line-through flex-1 truncate">{d.title}</span>
-                        <button type="button" disabled={isBusy || Boolean(state.rtlCode)} onClick={()=>ignoreDefect(d.id)} className="text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">↩ {t.undo}</button>
-                      </div>
-                    ))}
-                  </div>
-                </details>
-              </div></div>
-            )}
             <div className="workspace-composer-dock shrink-0 p-3 pb-4"><div className="max-w-3xl mx-auto">
               {/* 集成输入框（LeiBox WebGL2 液态玻璃大框） */}
               <div data-glass-host="" className={`workspace-composer ws-composer-shell rounded-[26px] ${listening ? 'is-voice-active' : ''}`}>
@@ -1383,6 +1669,7 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                     { label:hasChecked ? t.recheck : t.check, ok: hasIR && state.generateLocked, action: runStaticCheck },
                     { label:t.generateRTL, ok: currentStage >= 3 && !state.generateLocked && !state.rtlCode, action: requestGenerateRTL },
                     { label:t.generateTB, ok: !directRun && !!state.rtlCode && !state.tbCode, action: generateTB },
+                    { label:t.runSim, ok: !!state.rtlCode && !!state.tbCode, action: runSim },
                   ].filter(p=>p.ok).map(p=>(
                     <button key={p.label} onClick={p.action} disabled={isProcessing || state.simRunning}
                       className="ws-apple-action-btn">{p.label}</button>
@@ -1394,17 +1681,16 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                   <div className="workspace-composer-toolbar">
                   <GlassButton size="sm" pull={false} aria-label={t.importPrompt} title={t.importPrompt} onClick={()=>promptFileRef.current?.click()} disabled={importing || isProcessing || irLocked} className="!w-8 !h-8 !p-0 shrink-0"><Plus className="w-[16px] h-[16px]"/></GlassButton>
 
-                  <div className="flex items-center gap-1.5 min-w-0 flex-wrap justify-end">
-                    {generationMode === 'direct' && hasPromptContent && !isProcessing && !irLocked && languagePicker}
+                  <div className="flex items-center gap-1 min-w-0 flex-nowrap justify-end">
                     <ProviderModelPicker lang={lang} onConfigure={onConfigAPI} designFlow disabled={isProcessing || state.simRunning}/>
                     <GenerationModePicker lang={lang} mode={generationMode} onChange={setGenerationMode} disabled={isProcessing || irLocked}/>
-                    <span className="hidden sm:block w-px h-4 bg-slate-200/80 dark:bg-slate-700/80 mx-0.5" aria-hidden="true" />
-                    <GlassButton size="sm" pull={false} className="!h-8 !px-3 !text-[12.5px] !font-medium !gap-1.5" onClick={()=>setChatOpen(true)} aria-label={t.assistant} aria-expanded={chatOpen}><Sparkles size={13}/><span>{copy('AI 助手', 'AI help')}</span></GlassButton>
-                    <GlassButton size="sm" pull={false} material={listening ? 'tinted' : 'clear'} aria-label={listening ? t.stopVoice : t.voice} aria-pressed={listening} onClick={startVoice} className={`!w-8 !h-8 !p-0 ${listening ? '!bg-[#ff3b30] !text-white ws-mic-btn-live' : ''}`}>{listening ? <span className="mic-wave"><span /><span /><span /><span /><span /></span> : <Mic className="w-4 h-4"/>}</GlassButton>
+                    {generationMode === 'direct' && !isProcessing && !irLocked && languagePicker}
+                    <span className="hidden sm:block w-px h-4 bg-slate-200/80 dark:bg-slate-700/80 mx-0.5 shrink-0" aria-hidden="true" />
+                    <GlassButton size="sm" pull={false} material={listening ? 'tinted' : 'clear'} aria-label={listening ? t.stopVoice : t.voice} aria-pressed={listening} onClick={startVoice} className={`!w-8 !h-8 !p-0 shrink-0 ${listening ? '!bg-[#ff3b30] !text-white ws-mic-btn-live' : ''}`}>{listening ? <span className="mic-wave"><span /><span /><span /><span /><span /></span> : <Mic className="w-4 h-4"/>}</GlassButton>
                     {isBusy ? (
-                      <GlassButton key="bottom-pause-btn" size="sm" pull={false} material="tinted" aria-label={copy('暂停运行', 'Pause')} title={copy('暂停运行', 'Pause')} onClick={() => { pauseTask(); }} className="!w-8 !h-8 !p-0 !bg-slate-900 !text-white dark:!bg-white dark:!text-slate-900"><Square className="w-3.5 h-3.5" fill="currentColor"/></GlassButton>
+                      <GlassButton key="bottom-pause-btn" size="sm" pull={false} material="tinted" aria-label={copy('暂停运行', 'Pause')} title={copy('暂停运行', 'Pause')} onClick={() => { pauseTask(); }} className="ws-pause-active !w-8 !h-8 !p-0 shrink-0 !bg-slate-900 !text-white dark:!bg-white dark:!text-slate-900"><Square className="w-3.5 h-3.5" fill="currentColor"/></GlassButton>
                     ) : (
-                      <GlassButton key="bottom-send-btn" size="sm" pull={false} material={canSend ? 'tinted' : 'clear'} aria-label={t.send} onClick={() => { void handleSend(); }} disabled={!canSend} className={`!w-8 !h-8 !p-0 ${canSend ? '!bg-[#007aff] !text-white' : ''}`}><Send className="w-4 h-4 -translate-x-[0.5px] translate-y-[0.5px]"/></GlassButton>
+                      <GlassButton key="bottom-send-btn" size="sm" pull={false} material={canSend ? 'tinted' : 'clear'} aria-label={t.send} onClick={() => { void handleSend(); }} disabled={!canSend} className={`!w-8 !h-8 !p-0 shrink-0 ${canSend ? 'ws-send-active !bg-[#007aff] !text-white' : ''}`}><Send className="w-4 h-4 -translate-x-[0.5px] translate-y-[0.5px]"/></GlassButton>
                     )}
                   </div>
                   </div>
@@ -1497,7 +1783,8 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                 getFields={r=>({overflowHandling:r.overflowHandling,resetValue:r.resetValue,edgeCase:r.edgeCase})}
                 emptyHint={copy('暂无约束', 'No constraints')} tooltip={copy('超出最大值怎么办？复位后初始值是什么？', 'Overflow behavior and the initial value after reset')} />
               {/* Notes */}
-              <div className="ws-ir-card">
+              <div data-glass-host="" className="ws-ir-card rounded-[16px]">
+                <GlassLayer material="clear" tint={0.5} blur={3.5} swell={false} pull={false} restHeight={52} optics={COMPOSER_GLASS_OPTICS} />
                 <div className="ws-ir-card-header">
                   <span className="ws-ir-icon-badge bg-violet-500/10"><StickyNote className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" /></span>
                   <span className="text-[12px] font-semibold tracking-tight text-slate-800 dark:text-slate-100">{copy('通用注释 · Notes', 'Notes')}</span>
@@ -1506,7 +1793,8 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                   className="w-full px-3.5 py-2.5 text-xs leading-relaxed resize-none outline-none bg-transparent text-slate-700 dark:text-slate-200 placeholder:text-slate-400/80" rows={3} placeholder={copy('添加通用设计注释…', 'Add general design notes…')} />
               </div>
               {/* 异常逻辑 */}
-              <div className="ws-ir-card">
+              <div data-glass-host="" className="ws-ir-card rounded-[16px]">
+                <GlassLayer material="clear" tint={0.5} blur={3.5} swell={false} pull={false} restHeight={52} optics={COMPOSER_GLASS_OPTICS} />
                 <div className="ws-ir-card-header">
                   <span className="ws-ir-icon-badge bg-amber-500/10"><AlertCircle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" /></span>
                   <span className="text-[12px] font-semibold tracking-tight text-slate-800 dark:text-slate-100">{copy('异常备选逻辑 · Exception Logic', 'Exception Logic')}</span>
@@ -1718,7 +2006,15 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
       {searchOpen && <ProjectSearchModal lang={lang} projects={projects} query={projectSearch} onQueryChange={setProjectSearch}
         onClose={()=>setSearchOpen(false)} onSelect={selectProject} />}
       {/* AI Chat 面板 */}
-      <AIChatPanel lang={lang} key={sessionId} open={chatOpen} onClose={()=>setChatOpen(false)} onConfigure={onConfigAPI} />
+      <AIChatPanel
+        lang={lang}
+        key={sessionId}
+        open={chatOpen}
+        onClose={() => setChatOpen(false)}
+        onConfigure={onConfigAPI}
+        contextQuote={assistantQuote}
+        onClearQuote={() => setAssistantQuote(null)}
+      />
     </div>
   );
 }

@@ -66,6 +66,59 @@
     0 6px 14px rgba(0, 122, 255, 0.26),
     0 18px 32px -10px rgba(0, 122, 255, 0.38);
 }
+.ws-msg-hover-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  min-height: 24px;
+  opacity: 0;
+  transform: translateY(-2px);
+  transition: opacity 150ms ease, transform 150ms ease;
+}
+.group:hover .ws-msg-hover-actions,
+.group:focus-within .ws-msg-hover-actions,
+.ws-msg-hover-actions:has(.is-copied) {
+  opacity: 1;
+  transform: translateY(0);
+}
+.ws-msg-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 24px;
+  min-width: 24px;
+  padding: 0 6px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #64748b;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.ws-msg-copy-btn:hover {
+  background: rgba(15, 23, 42, 0.06);
+  border-color: rgba(15, 23, 42, 0.08);
+  color: #0f172a;
+}
+.ws-msg-copy-btn.is-copied {
+  color: #059669;
+  background: rgba(16, 185, 129, 0.1);
+}
+.dark .ws-msg-copy-btn {
+  color: #94a3b8;
+}
+.dark .ws-msg-copy-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.1);
+  color: #f8fafc;
+}
+.dark .ws-msg-copy-btn.is-copied {
+  color: #34d399;
+  background: rgba(52, 211, 153, 0.14);
+}
 .dark .ws-msg-user {
   background: linear-gradient(155deg, rgba(46, 150, 255, 0.86) 0%, rgba(10, 118, 240, 0.92) 100%);
   color: #ffffff;
@@ -155,8 +208,9 @@
 }
 .workflow-message {
   width: fit-content;
-  max-width: min(100%, 640px);
+  max-width: min(100%, 680px);
   min-width: min(260px, 100%);
+  box-sizing: border-box;
   padding: 13px 16px;
   border: 1px solid var(--assistant-bubble-border);
   border-radius: 22px 22px 22px 7px;
@@ -169,8 +223,10 @@
   transition: border-color 180ms ease, box-shadow 200ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .workflow-message:has(.ws-code-card),
-.workflow-message:has(.ws-copy-all-defects-btn) {
-  width: min(100%, 640px);
+.workflow-message:has(.ws-copy-all-defects-btn),
+.workflow-message:has(.dm-matrix) {
+  width: min(100%, 680px);
+  max-width: 100%;
 }
 .dark .workspace-conversation .workflow-message { background: var(--assistant-bubble-bg); border-color: var(--assistant-bubble-border); color: var(--assistant-bubble-text); }
 .workflow-message-heading { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 1.65; }
@@ -231,7 +287,7 @@
 .workflow-message-track.is-complete span { width: 100%; background: #059669; }
 .workflow-message-track.is-idle { height: 0; margin: 0; }
 .workflow-message-result { animation: workflow-result-in 280ms ease-out; }
-.workflow-message-details { display: grid; gap: 8px; }
+.workflow-message-details { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; width: 100%; }
 .workflow-message-details:has(> *) { margin-top: 8px; }
 .workflow-message.has-defects > .workflow-message-heading > .workflow-message-icon { color: #dc2626; }
 .dark .workflow-message.has-defects > .workflow-message-heading > .workflow-message-icon { color: #f87171; }

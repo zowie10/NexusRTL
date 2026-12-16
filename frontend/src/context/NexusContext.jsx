@@ -62,6 +62,7 @@ const initialState = {
   interfaceDefs: [],
   backendIR: null,
   lastIRFix: null,
+  irFixHistory: [],
   irRevision: 0,
   checkedRevision: null,
   checkStatus: 'unchecked',
@@ -82,6 +83,7 @@ const initialState = {
   simOutput: '',
   simRunning: false,
   waveformUrl: '',
+  waveformData: null,
 
   // 按钮锁定（由 fatal 缺陷控制）
   generateLocked: true,
@@ -358,29 +360,31 @@ export function NexusProvider({ children }) {
   // ===== 2. 执行静态检查 (调用后端 API) =====
   const runStaticCheck = useCallback(async () => {
     if (!beginRequest()) return;
+    const liveState = stateRef.current;
 
     // 演示模式
-    if (state.isDemoMode) {
+    if (liveState.isDemoMode) {
       dispatch({ type: ActionTypes.SET_PROCESSING, payload: true });
       await new Promise(r => setTimeout(r, 1500));
       const demoDefects = [
         { id:'def-d1',type:'warning',title:'位宽未指定: 计数输出信号',description:'信号 count 的位宽未在需求中明确说明',ignored:false,resolved:false,options:['位宽设为 8 位','位宽设为 16 位'] },
         { id:'def-d2',type:'warning',title:'未指定计数最大值',description:'用户未说明计数到多少回绕',ignored:false,resolved:false,options:['最大值 255 满量程回绕','自定义最大值'] },
       ];
-      dispatch({ type: 'SET_CHECK_RESULT', payload: { defects: demoDefects, passed: true, revision: state.irRevision } });
+      const demoRev = stateRef.current.irRevision;
+      dispatch({ type: 'SET_CHECK_RESULT', payload: { defects: demoDefects, passed: true, revision: demoRev } });
       dispatch({ type: ActionTypes.SET_STAGE, payload: 3 });
       dispatch({ type: ActionTypes.SET_PROCESSING, payload: false });
-      const id = addMessage('system', '[演示] 静态检查通过，有 2 个警告。', { kind: 'check', revision: state.irRevision, defects: demoDefects, status: 'complete', passed: true });
-      dispatch({ type: 'SET_CHECK_RESULT', eventId: id, payload: { defects: demoDefects, passed: true, revision: state.irRevision } });
+      const id = addMessage('system', '[演示] 静态检查通过，有 2 个警告。', { kind: 'check', revision: demoRev, defects: demoDefects, status: 'complete', passed: true });
+      dispatch({ type: 'SET_CHECK_RESULT', eventId: id, payload: { defects: demoDefects, passed: true, revision: demoRev } });
       return;
     }
 
-    // 快照当前 IR
-    const revision = state.irRevision;
+    // 快照当前实时 IR（使用 stateRef.current 避免闭包拿到过期 revision）
+    const revision = liveState.irRevision;
     addMessage('user', '请开始静态检查', { uiAction: 'check' });
     const eventId = addMessage('system', '正在检查当前 IR…', { kind: 'check', revision, status: 'pending' });
-    const apiUrl = state.apiUrl;
-    const irSnapshot = state;
+    const apiUrl = liveState.apiUrl;
+    const irSnapshot = liveState;
 
     dispatch({ type: 'SET_CHECK_PENDING' });
     dispatch({ type: ActionTypes.SET_PROCESSING, payload: true });
@@ -472,11 +476,19 @@ export function NexusProvider({ children }) {
     } finally { endRequest(); }
   }, [state, addMessage, beginDesignRequest, endRequest, updateMessage, dispatch, sessionFetch, isSessionCurrent]);
 
-  // 撤销自动修复
-  const undoFix = useCallback(() => {
+  // 撤销自动修复（支持按单条 revision 精准撤回，自动联动撤回关联修改）
+  const undoFix = useCallback((targetRevision) => {
+    const live = stateRef.current;
+    if (typeof targetRevision === 'number') {
+      const hasTarget = (live?.irFixHistory || []).some(e => !e.undone && e.revision === targetRevision);
+      if (!hasTarget) return;
+      dispatch({ type: ActionTypes.UNDO_IR_FIX, targetRevision });
+      return;
+    }
+    const hasActiveHistory = (live?.irFixHistory || []).some(e => !e.undone);
+    if (!hasActiveHistory && !live?.irSnapshotBeforeFix) return;
     dispatch({ type: ActionTypes.RESTORE_IR_SNAPSHOT });
-    addMessage('system', '↩️ 已撤销，IR 和缺陷已恢复到修复前。');
-  }, [addMessage, dispatch]);
+  }, [stateRef, dispatch]);
 
   // 跳转到 IR 编辑器
   const focusDefect = useCallback((defectId) => {
@@ -844,15 +856,17 @@ export function NexusProvider({ children }) {
       addMessage('system', `⚡ 正在运行仿真（${rtlLanguage === 'systemverilog' ? 'SystemVerilog' : 'Verilog-2001'}）...`);
       dispatch({ type: 'SET_SIM_OUTPUT', revision, payload: '' });
       dispatch({ type: 'SET_WAVEFORM', revision, payload: '' });
+      dispatch({ type: 'SET_WAVEFORM_DATA', revision, payload: null });
       try {
-        const backendIR = frontendToBackendIR(state);
-        const res = await sessionFetch(`${state.apiUrl}/run-simulation`, {
+        const backendIR = frontendToBackendIR(stateRef.current);
+        const res = await sessionFetch(`${stateRef.current.apiUrl}/run-simulation`, {
           method: 'POST', headers: getAuthHeaders(),
-          body: JSON.stringify({ api_url: state.llmApiUrl, api_key: state.llmApiKey, model_name: state.llmModelName, api_protocol: state.llmApiProtocol, ir: backendIR, rtl_code: state.rtlCode, tb_code: state.tbCode, rtl_language: rtlLanguage }),
+          body: JSON.stringify({ api_url: stateRef.current.llmApiUrl, api_key: stateRef.current.llmApiKey, model_name: stateRef.current.llmModelName, api_protocol: stateRef.current.llmApiProtocol, ir: backendIR, rtl_code: stateRef.current.rtlCode, tb_code: stateRef.current.tbCode, rtl_language: rtlLanguage }),
         });
         const data = await res.json();
-        dispatch({ type: 'SET_SIM_OUTPUT', revision: state.irRevision, payload: data.sim_output || data.error_detail || '' });
-        if (data.waveform) dispatch({ type: 'SET_WAVEFORM', revision: state.irRevision, payload: data.waveform });
+        dispatch({ type: 'SET_SIM_OUTPUT', revision: stateRef.current.irRevision, payload: data.sim_output || data.error_detail || '' });
+        if (data.waveform) dispatch({ type: 'SET_WAVEFORM', revision: stateRef.current.irRevision, payload: data.waveform });
+        if (data.waveform_data) dispatch({ type: 'SET_WAVEFORM_DATA', revision: stateRef.current.irRevision, payload: data.waveform_data });
         if (data.status === 'success') {
           addMessage('system', data.verification_status === 'passed'
             ? '✅ Testbench 自检通过。此结果仅覆盖该 Testbench 的检查项。'
@@ -888,7 +902,7 @@ export function NexusProvider({ children }) {
     undoResolve: (id) => dispatch({ type: ActionTypes.UNDO_RESOLVE, payload: id }),
     focusDefect,
     updateMessage,
-    applyIRFix: (frontendIR, defectId, revision, eventId) => dispatch({ type: ActionTypes.APPLY_IR_FIX, payload: frontendIR, defectId, revision, eventId }),
+    applyIRFix: (frontendIR, defectId, revision, eventId, meta = null) => dispatch({ type: ActionTypes.APPLY_IR_FIX, payload: frontendIR, defectId, revision, eventId, meta }),
     beginRepair: () => { if (!beginDesignRequest()) return false; dispatch({ type: 'SET_PROCESSING', payload: true }); return true; },
     endRepair: endRequest,
     isRevisionCurrent: revision => isSessionCurrent() && stateRef.current.irRevision === revision,

@@ -195,14 +195,22 @@ def _build_rtl_user_prompt(ir: HardwareIR, extra: str = "", rtl_language: str = 
 
 
 def _extract_verilog(text: str) -> str:
-    """从 LLM 输出中提取纯 Verilog 代码（去掉 markdown 标记）"""
-    # 尝试匹配 ```verilog ... ``` 或 ``` ... ```
-    pattern = r"```(?:verilog|systemverilog|sv)?\s*\n(.*?)```"
-    match = re.search(pattern, text, re.DOTALL | re.IGNORECASE)
-    if match:
-        return match.group(1).strip()
-    # 如果没有 markdown 标记，返回原文本
-    return text.strip()
+    """从 LLM 输出中提取纯 Verilog/SystemVerilog 代码（兼容多种 fence 标签与未闭合代码块）"""
+    if not text:
+        return ""
+    # 1. 优先匹配所有闭合代码块，选择包含 module/endmodule 且最长的有效块
+    blocks = re.findall(r"```(?:systemverilog|verilog|sv|v|hdl)?\s*\r?\n(.*?)```", text, re.DOTALL | re.IGNORECASE)
+    non_empty = [b.strip() for b in blocks if b and b.strip()]
+    if non_empty:
+        module_blocks = [b for b in non_empty if re.search(r"\bmodule\b", b)]
+        return max(module_blocks or non_empty, key=len)
+    # 2. 兼容模型因长度截断导致的未闭合开标签 ```verilog\n...
+    unclosed = re.search(r"```(?:systemverilog|verilog|sv|v|hdl)?\s*\r?\n(.+)$", text, re.DOTALL | re.IGNORECASE)
+    if unclosed and unclosed.group(1).strip():
+        return unclosed.group(1).strip()
+    # 3. 兜底：去除残留 fence 后返回原文本
+    cleaned = re.sub(r"^```[a-zA-Z0-9_-]*\s*|\s*```$", "", text.strip())
+    return cleaned.strip()
 
 
 def _inject_default_policy_notes(data: dict) -> None:
@@ -1976,7 +1984,8 @@ class GenTBRequest(PydanticBaseModel):
 
 @app.post("/api/generate-tb")
 async def generate_tb(req: GenTBRequest, _auth=DependsOnAuth):
-    """AI 根据 IR + RTL 自动生成 Testbench"""
+    """AI 根据 IR + RTL 自动生成 Testbench（内置空响应重试与代码提取加固）"""
+    import asyncio
     from prompts import GENERATE_TB_SYSTEM
     try:
         client = _make_client(req.api_url, req.api_key, api_protocol=req.api_protocol)
@@ -1988,15 +1997,42 @@ async def generate_tb(req: GenTBRequest, _auth=DependsOnAuth):
                 "- 统一使用标准 Verilog-2001 语法（`reg`、`wire`、`integer`、`always`、`localparam`）。\n"
                 "- 检查失败或看门狗超时时，打印 `NEXUSRTL_FAIL` 及原因后调用 `$finish;` 结束仿真（不要使用 `$fatal`）。"
             )
-        response = client.chat.completions.create(
-            model=req.model_name,
-            messages=[
-                {"role": "system", "content": sys_prompt},
-                {"role": "user", "content": f"## 目标语言\n{req.rtl_language}\n\n## HardwareIR\n```json\n{req.ir.model_dump_json(indent=2, exclude_none=True)}\n```\n\n## RTL Code\n```verilog\n{req.rtl_code}\n```\n\n请生成 Testbench："},
-            ],
-            temperature=0.1, max_tokens=4096,
+
+        base_user_prompt = (
+            f"## 目标语言\n{req.rtl_language}\n\n"
+            f"## HardwareIR\n```json\n{req.ir.model_dump_json(indent=2, exclude_none=True)}\n```\n\n"
+            f"## RTL Code\n```verilog\n{req.rtl_code}\n```\n\n请生成完整可运行的 Testbench："
         )
-        tb_code = _extract_verilog(response.choices[0].message.content or "")
+
+        tb_code = ""
+        last_raw = ""
+        for attempt in range(2):
+            user_prompt = base_user_prompt if attempt == 0 else (
+                base_user_prompt + "\n\n注意：上一次返回为空。请直接输出完整的 ```verilog ... ``` Testbench 代码块，不要省略或留空。"
+            )
+            response = await asyncio.to_thread(
+                lambda: client.chat.completions.create(
+                    model=req.model_name,
+                    messages=[
+                        {"role": "system", "content": sys_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    temperature=0.1 if attempt == 0 else 0.25,
+                    max_tokens=8192,
+                )
+            )
+            msg = response.choices[0].message if response and response.choices else None
+            last_raw = (getattr(msg, "content", None) or "").strip()
+            tb_code = _extract_verilog(last_raw)
+            if tb_code and re.search(r"\bmodule\b", tb_code):
+                break
+            logger.warning("generate-tb attempt %d returned empty/invalid TB (raw_len=%d)", attempt + 1, len(last_raw))
+
+        if not tb_code:
+            return {
+                "status": "error",
+                "error_detail": "模型连续 2 次未返回有效 Testbench 代码（可能受限于模型输出长度或思考 token 耗尽），请重试或切换模型。",
+            }
         return {"status": "success", "tb_code": tb_code}
     except Exception as e:
         return {"status": "error", "error_detail": str(e)}
@@ -2036,6 +2072,27 @@ async def run_simulation(req: GenTBRequest, _auth=DependsOnAuth):
     )
     vcd_content = result.pop('vcd_content', '')
     if vcd_content:
+        try:
+            parsed_vcd = _parse_vcd_signals(vcd_content)
+            if parsed_vcd:
+                active_sigs = [
+                    name for name, vals in parsed_vcd.items()
+                    if len(vals) > 1 or any(v[1] in ('x', 'z') for v in vals)
+                ][:10]
+                if active_sigs:
+                    max_t = max((v[0] for n in active_sigs for v in parsed_vcd.get(n, [])), default=0)
+                    result['waveform_data'] = {
+                        'end_time': max_t + 20,
+                        'signals': [
+                            {
+                                'name': n,
+                                'points': [{'t': t, 'v': v} for t, v in parsed_vcd[n][:240]],
+                            }
+                            for n in active_sigs
+                        ],
+                    }
+        except Exception as exc:
+            logger.warning('Structured VCD parsing failed: %s', exc)
         try:
             result['waveform'] = _generate_waveform_image(vcd_content)
         except Exception as exc:

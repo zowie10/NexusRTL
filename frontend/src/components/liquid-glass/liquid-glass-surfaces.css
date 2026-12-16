@@ -80,8 +80,253 @@ html.glass-theme-snap *::after {
   box-shadow: var(--lg-rim-dark);
 }
 
-/* Workspace Liquid Glass upgrades (Composer Shell uses live WebGL2 GlassLayer; fallback when WebGL2 is off) */
-.ws-composer-shell {
+/* ============================================================================
+ * Pure Solid Engineering UI (Default: html[data-ui-surface="solid"])
+ * Zero backdrop-filter, zero multi-layer translucent shadows, crisp 1px borders.
+ * ============================================================================ */
+html:not([data-ui-surface="glass"]) .workspace-viewport {
+  background: #f8fafc !important;
+}
+html.dark:not([data-ui-surface="glass"]) .workspace-viewport {
+  background: #0b0f17 !important;
+}
+
+html:not([data-ui-surface="glass"]) .ws-sidebar-glass,
+html:not([data-ui-surface="glass"]) .workspace-sidebar {
+  background: #f8fafc !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-right-color: #e2e8f0 !important;
+  box-shadow: none !important;
+}
+html.dark:not([data-ui-surface="glass"]) .ws-sidebar-glass,
+html.dark:not([data-ui-surface="glass"]) .workspace-sidebar {
+  background: #0f141f !important;
+  border-right-color: #1e293b !important;
+}
+
+html:not([data-ui-surface="glass"]) .ws-topbar {
+  background: #ffffff !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-bottom: 1px solid #e2e8f0 !important;
+}
+html.dark:not([data-ui-surface="glass"]) .ws-topbar {
+  background: #111622 !important;
+  border-bottom-color: #1e293b !important;
+}
+
+html:not([data-ui-surface="glass"]) .ws-stage-track {
+  background: #f8fafc !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid #e2e8f0 !important;
+  box-shadow: none !important;
+}
+html.dark:not([data-ui-surface="glass"]) .ws-stage-track {
+  background: #161c2c !important;
+  border-color: #263148 !important;
+  box-shadow: none !important;
+}
+
+html:not([data-ui-surface="glass"]) .ws-composer-shell {
+  background: #ffffff !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: 16px !important;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05) !important;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+html:not([data-ui-surface="glass"]) .ws-composer-shell:focus-within {
+  border-color: #3b82f6 !important;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.12) !important;
+}
+html.dark:not([data-ui-surface="glass"]) .ws-composer-shell {
+  background: #131926 !important;
+  border-color: #334155 !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3) !important;
+}
+html.dark:not([data-ui-surface="glass"]) .ws-composer-shell:focus-within {
+  border-color: #60a5fa !important;
+  box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.16) !important;
+}
+
+/* Right Hardware IR Panel — Pure Solid #FFFFFF + 1px #E2E8F0 divider & crisp inner cards */
+html:not([data-ui-surface="glass"]) .workspace-ir-panel {
+  border-left: 1px solid #e2e8f0 !important;
+  background: #ffffff !important;
+}
+html.dark:not([data-ui-surface="glass"]) .workspace-ir-panel {
+  border-left-color: #1e293b !important;
+  background: #111622 !important;
+}
+
+html:not([data-ui-surface="glass"]) .ws-ir-surface {
+  background: #ffffff !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+}
+html.dark:not([data-ui-surface="glass"]) .ws-ir-surface {
+  background: #111622 !important;
+}
+
+html:not([data-ui-surface="glass"]) .ws-ir-header {
+  background: #ffffff !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-bottom: 1px solid #e2e8f0 !important;
+}
+html.dark:not([data-ui-surface="glass"]) .ws-ir-header {
+  background: #111622 !important;
+  border-bottom-color: #1e293b !important;
+}
+
+html:not([data-ui-surface="glass"]) .ws-ir-card {
+  background: #f8fafc !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid #e2e8f0 !important;
+  border-radius: 10px !important;
+  box-shadow: none !important;
+}
+html:not([data-ui-surface="glass"]) .ws-ir-card-header {
+  background: #ffffff !important;
+  border-bottom: 1px solid #e2e8f0 !important;
+}
+html:not([data-ui-surface="glass"]) .ws-ir-card table {
+  background: #ffffff !important;
+}
+html.dark:not([data-ui-surface="glass"]) .ws-ir-card {
+  background: #161c2c !important;
+  border-color: #263148 !important;
+  box-shadow: none !important;
+}
+html.dark:not([data-ui-surface="glass"]) .ws-ir-card-header {
+  background: #1a2234 !important;
+  border-bottom-color: #263148 !important;
+}
+html.dark:not([data-ui-surface="glass"]) .ws-ir-card table {
+  background: #141a27 !important;
+}
+
+html:not([data-ui-surface="glass"]) .ws-prompt-card {
+  background: #ffffff !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid #e2e8f0 !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04) !important;
+}
+html:not([data-ui-surface="glass"]) .ws-prompt-card:hover {
+  background: #f8fafc !important;
+  border-color: #cbd5e1 !important;
+  box-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.08) !important;
+}
+html.dark:not([data-ui-surface="glass"]) .ws-prompt-card {
+  background: #141a27 !important;
+  border-color: #263148 !important;
+  box-shadow: none !important;
+}
+html.dark:not([data-ui-surface="glass"]) .ws-prompt-card:hover {
+  background: #1a2234 !important;
+  border-color: #3b4b6b !important;
+}
+
+html:not([data-ui-surface="glass"]) .ws-ir-toggle {
+  background: #ffffff !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid #e2e8f0 !important;
+  box-shadow: none !important;
+}
+html:not([data-ui-surface="glass"]) .ws-ir-toggle:hover {
+  background: #f1f5f9 !important;
+}
+html.dark:not([data-ui-surface="glass"]) .ws-ir-toggle {
+  background: #161c2c !important;
+  border-color: #263148 !important;
+  box-shadow: none !important;
+}
+
+/* Solid popups, dropdowns & modals — zero blur, instant crisp rendering */
+html:not([data-ui-surface="glass"]) [data-glass-popup][data-glass-off] {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: #ffffff !important;
+  border: 1px solid #e2e8f0 !important;
+  box-shadow: 0 10px 28px -8px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.05) !important;
+}
+html.dark:not([data-ui-surface="glass"]) [data-glass-popup][data-glass-off] {
+  background: #141a27 !important;
+  border-color: #2d3a54 !important;
+  box-shadow: 0 12px 30px -8px rgba(0, 0, 0, 0.55) !important;
+}
+
+html:not([data-ui-surface="glass"]) .ws-liquid-modal-card {
+  background: #ffffff !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid #e2e8f0 !important;
+  border-radius: 16px !important;
+  box-shadow: 0 20px 44px -14px rgba(15, 23, 42, 0.18) !important;
+}
+html.dark:not([data-ui-surface="glass"]) .ws-liquid-modal-card {
+  background: #141a27 !important;
+  border-color: #2d3a54 !important;
+  box-shadow: 0 20px 48px -12px rgba(0, 0, 0, 0.65) !important;
+}
+
+html:not([data-ui-surface="glass"]) .workspace-viewport [data-glass-host]:not(.ws-composer-shell):not(.ws-liquid-modal-card):not(.ws-send-active):not(.ws-pause-active):not(.ws-mic-btn-live) {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: #ffffff !important;
+  border: 1px solid #e2e8f0 !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03) !important;
+}
+html:not([data-ui-surface="glass"]) .workspace-viewport [data-glass-host]:not(.ws-composer-shell):not(.ws-liquid-modal-card):not(.ws-send-active):not(.ws-pause-active):not(.ws-mic-btn-live):hover:not(:disabled) {
+  background: #f1f5f9 !important;
+  border-color: #cbd5e1 !important;
+}
+html.dark:not([data-ui-surface="glass"]) .workspace-viewport [data-glass-host]:not(.ws-composer-shell):not(.ws-liquid-modal-card):not(.ws-send-active):not(.ws-pause-active):not(.ws-mic-btn-live) {
+  background: #161c2c !important;
+  border-color: #263148 !important;
+  box-shadow: none !important;
+}
+html.dark:not([data-ui-surface="glass"]) .workspace-viewport [data-glass-host]:not(.ws-composer-shell):not(.ws-liquid-modal-card):not(.ws-send-active):not(.ws-pause-active):not(.ws-mic-btn-live):hover:not(:disabled) {
+  background: #1f293d !important;
+  border-color: #3b4b6b !important;
+}
+
+/* Preserve solid accent colors on Send / Pause / Live Mic buttons in solid mode */
+html:not([data-ui-surface="glass"]) .workspace-viewport [data-glass-host].ws-send-active {
+  background: #2563eb !important;
+  border-color: #2563eb !important;
+  color: #ffffff !important;
+}
+html:not([data-ui-surface="glass"]) .workspace-viewport [data-glass-host].ws-send-active:hover {
+  background: #1d4ed8 !important;
+}
+html:not([data-ui-surface="glass"]) .workspace-viewport [data-glass-host].ws-pause-active {
+  background: #0f172a !important;
+  border-color: #0f172a !important;
+  color: #ffffff !important;
+}
+html.dark:not([data-ui-surface="glass"]) .workspace-viewport [data-glass-host].ws-pause-active {
+  background: #f8fafc !important;
+  border-color: #f8fafc !important;
+  color: #0f172a !important;
+}
+html:not([data-ui-surface="glass"]) .workspace-viewport [data-glass-host].ws-mic-btn-live {
+  background: #ef4444 !important;
+  border-color: #ef4444 !important;
+  color: #ffffff !important;
+}
+
+/* ============================================================================
+ * Optional Liquid Glass Mode (html[data-ui-surface="glass"])
+ * ============================================================================ */
+html[data-ui-surface="glass"] .ws-composer-shell {
   position: relative;
   isolation: isolate;
   border-radius: 26px;
@@ -95,7 +340,7 @@ html.glass-theme-snap *::after {
     0 14px 36px -12px rgba(15, 23, 42, 0.11),
     0 2px 8px -2px rgba(15, 23, 42, 0.04);
 }
-.dark .ws-composer-shell {
+html.dark[data-ui-surface="glass"] .ws-composer-shell {
   background: rgba(28, 30, 38, 0.68);
   border-color: rgba(255, 255, 255, 0.12);
   box-shadow:
@@ -104,44 +349,377 @@ html.glass-theme-snap *::after {
     0 18px 42px -12px rgba(0, 0, 0, 0.65);
 }
 
-.ws-stage-track {
+html[data-ui-surface="glass"] .ws-stage-track:not([data-glass-ready]) {
   background: rgba(255, 255, 255, 0.66) !important;
   backdrop-filter: blur(18px) saturate(180%);
   -webkit-backdrop-filter: blur(18px) saturate(180%);
   border: 1px solid rgba(15, 23, 42, 0.08) !important;
   box-shadow: var(--lg-rim-light), 0 4px 14px -4px rgba(15, 23, 42, 0.08) !important;
 }
-.dark .ws-stage-track {
+html.dark[data-ui-surface="glass"] .ws-stage-track:not([data-glass-ready]) {
   background: rgba(28, 30, 38, 0.65) !important;
   border-color: rgba(255, 255, 255, 0.11) !important;
   box-shadow: var(--lg-rim-dark), 0 6px 18px -6px rgba(0, 0, 0, 0.5) !important;
 }
 
-.ws-prompt-card {
+html[data-ui-surface="glass"] .ws-prompt-card {
   background: rgba(255, 255, 255, 0.64) !important;
   backdrop-filter: blur(18px) saturate(180%);
   -webkit-backdrop-filter: blur(18px) saturate(180%);
   border: 1px solid rgba(15, 23, 42, 0.075) !important;
   box-shadow: var(--lg-rim-light), 0 4px 14px -6px rgba(15, 23, 42, 0.08) !important;
 }
-.ws-prompt-card:hover {
+html[data-ui-surface="glass"] .ws-prompt-card:hover {
   background: rgba(255, 255, 255, 0.88) !important;
   box-shadow: var(--lg-rim-light), 0 12px 28px -10px rgba(15, 23, 42, 0.14) !important;
 }
-.dark .ws-prompt-card {
+html.dark[data-ui-surface="glass"] .ws-prompt-card {
   background: rgba(30, 32, 40, 0.58) !important;
   border-color: rgba(255, 255, 255, 0.10) !important;
   box-shadow: var(--lg-rim-dark), 0 6px 18px -6px rgba(0, 0, 0, 0.45) !important;
 }
-.dark .ws-prompt-card:hover {
+html.dark[data-ui-surface="glass"] .ws-prompt-card:hover {
   background: rgba(42, 45, 56, 0.74) !important;
 }
 
-.ws-ir-toggle {
+html[data-ui-surface="glass"] .ws-ir-toggle {
   backdrop-filter: blur(16px) saturate(180%);
   -webkit-backdrop-filter: blur(16px) saturate(180%);
   box-shadow: var(--lg-rim-light);
 }
-.dark .ws-ir-toggle {
+html.dark[data-ui-surface="glass"] .ws-ir-toggle {
   box-shadow: var(--lg-rim-dark);
+}
+
+/* Full Liquid Glass treatment for Topbar, Right IR Panel, Cards, Pills, Borders & Inputs */
+html[data-ui-surface="glass"] .ws-topbar {
+  background: rgba(255, 255, 255, 0.56) !important;
+  backdrop-filter: blur(22px) saturate(185%) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(185%) !important;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08) !important;
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.65);
+}
+html.dark[data-ui-surface="glass"] .ws-topbar {
+  background: rgba(20, 22, 30, 0.58) !important;
+  border-bottom-color: rgba(255, 255, 255, 0.1) !important;
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+}
+
+html[data-ui-surface="glass"] .ws-stage-pill.is-active {
+  background: rgba(255, 255, 255, 0.88) !important;
+  border: 1px solid rgba(255, 255, 255, 0.95) !important;
+  box-shadow: inset 0 1px 0 #ffffff, 0 2px 8px -2px rgba(15, 23, 42, 0.12) !important;
+}
+html.dark[data-ui-surface="glass"] .ws-stage-pill.is-active {
+  background: rgba(255, 255, 255, 0.14) !important;
+  border: 1px solid rgba(255, 255, 255, 0.2) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 4px 12px -4px rgba(0, 0, 0, 0.5) !important;
+}
+
+html[data-ui-surface="glass"] .workspace-ir-panel {
+  border-left: 1px solid rgba(15, 23, 42, 0.08) !important;
+  background: rgba(248, 250, 252, 0.42) !important;
+}
+html.dark[data-ui-surface="glass"] .workspace-ir-panel {
+  border-left-color: rgba(255, 255, 255, 0.1) !important;
+  background: rgba(16, 18, 26, 0.48) !important;
+}
+
+html[data-ui-surface="glass"] .ws-ir-surface {
+  background: rgba(255, 255, 255, 0.46) !important;
+  backdrop-filter: blur(24px) saturate(185%) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(185%) !important;
+}
+html.dark[data-ui-surface="glass"] .ws-ir-surface {
+  background: rgba(20, 22, 30, 0.52) !important;
+}
+
+html[data-ui-surface="glass"] .ws-ir-header {
+  background: rgba(255, 255, 255, 0.54) !important;
+  backdrop-filter: blur(18px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(180%) !important;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08) !important;
+}
+html.dark[data-ui-surface="glass"] .ws-ir-header {
+  background: rgba(26, 29, 38, 0.58) !important;
+  border-bottom-color: rgba(255, 255, 255, 0.1) !important;
+}
+
+html[data-ui-surface="glass"] .ws-ir-card:not([data-glass-ready]),
+html[data-ui-surface="glass"] .ws-ir-module-row:not([data-glass-ready]),
+html[data-ui-surface="glass"] .workspace-ir-panel [data-ir-target="module_name"]:not([data-glass-ready]) {
+  background: rgba(255, 255, 255, 0.62) !important;
+  backdrop-filter: blur(20px) saturate(185%) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(185%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.85) !important;
+  box-shadow: var(--lg-rim-light), 0 8px 24px -10px rgba(15, 23, 42, 0.1), 0 0 0 1px rgba(15, 23, 42, 0.055) !important;
+  border-radius: 16px !important;
+}
+html.dark[data-ui-surface="glass"] .ws-ir-card:not([data-glass-ready]),
+html.dark[data-ui-surface="glass"] .ws-ir-module-row:not([data-glass-ready]),
+html.dark[data-ui-surface="glass"] .workspace-ir-panel [data-ir-target="module_name"]:not([data-glass-ready]) {
+  background: rgba(30, 33, 44, 0.58) !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  box-shadow: var(--lg-rim-dark), 0 10px 28px -10px rgba(0, 0, 0, 0.55) !important;
+}
+html[data-ui-surface="glass"] .ws-ir-card[data-glass-ready],
+html[data-ui-surface="glass"] .ws-ir-module-row[data-glass-ready] {
+  overflow: visible !important;
+}
+html[data-ui-surface="glass"] .ws-ir-card[data-glass-ready] .ws-ir-card-header {
+  background: transparent !important;
+}
+html[data-ui-surface="glass"] .ws-ir-card[data-glass-ready] table {
+  background: transparent !important;
+}
+
+html[data-ui-surface="glass"] .ws-ir-card-header {
+  background: rgba(255, 255, 255, 0.42) !important;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.065) !important;
+}
+html.dark[data-ui-surface="glass"] .ws-ir-card-header {
+  background: rgba(255, 255, 255, 0.04) !important;
+  border-bottom-color: rgba(255, 255, 255, 0.09) !important;
+}
+
+html[data-ui-surface="glass"] .ws-ir-count-pill,
+html[data-ui-surface="glass"] .ws-ir-action-btn {
+  background: rgba(255, 255, 255, 0.68) !important;
+  backdrop-filter: blur(12px) saturate(170%) !important;
+  -webkit-backdrop-filter: blur(12px) saturate(170%) !important;
+  border: 1px solid rgba(15, 23, 42, 0.08) !important;
+  box-shadow: var(--lg-rim-light) !important;
+}
+html.dark[data-ui-surface="glass"] .ws-ir-count-pill,
+html.dark[data-ui-surface="glass"] .ws-ir-action-btn {
+  background: rgba(38, 42, 54, 0.65) !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+  box-shadow: var(--lg-rim-dark) !important;
+}
+
+html[data-ui-surface="glass"] .workspace-ir-panel input,
+html[data-ui-surface="glass"] .workspace-ir-panel textarea {
+  background: rgba(255, 255, 255, 0.42) !important;
+  border-color: rgba(15, 23, 42, 0.06) !important;
+  border-radius: 10px !important;
+}
+html[data-ui-surface="glass"] .workspace-ir-panel input:focus,
+html[data-ui-surface="glass"] .workspace-ir-panel textarea:focus {
+  background: rgba(255, 255, 255, 0.82) !important;
+  border-color: rgba(59, 130, 246, 0.45) !important;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.12) !important;
+}
+html.dark[data-ui-surface="glass"] .workspace-ir-panel input,
+html.dark[data-ui-surface="glass"] .workspace-ir-panel textarea {
+  background: rgba(15, 18, 26, 0.42) !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
+html.dark[data-ui-surface="glass"] .workspace-ir-panel input:focus,
+html.dark[data-ui-surface="glass"] .workspace-ir-panel textarea:focus {
+  background: rgba(26, 31, 44, 0.78) !important;
+  border-color: rgba(96, 165, 250, 0.45) !important;
+}
+
+html[data-ui-surface="glass"] .dm-row,
+html[data-ui-surface="glass"] .dm-collapsed-bar,
+html[data-ui-surface="glass"] .dm-popover {
+  background: rgba(255, 255, 255, 0.68) !important;
+  backdrop-filter: blur(20px) saturate(185%) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(185%) !important;
+  border-color: rgba(255, 255, 255, 0.85) !important;
+  box-shadow: var(--lg-rim-light), 0 8px 24px -10px rgba(15, 23, 42, 0.1), 0 0 0 1px rgba(15, 23, 42, 0.06) !important;
+}
+html.dark[data-ui-surface="glass"] .dm-row,
+html.dark[data-ui-surface="glass"] .dm-collapsed-bar,
+html.dark[data-ui-surface="glass"] .dm-popover {
+  background: rgba(28, 32, 44, 0.68) !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  box-shadow: var(--lg-rim-dark), 0 12px 28px -10px rgba(0, 0, 0, 0.55) !important;
+}
+
+/* Lightweight ASCII Shark & Fish School ambient canvas behind welcome stage */
+.ws-ascii-shark-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.92;
+}
+.ws-welcome-stage > #workspace-message-scroll {
+  position: relative;
+  z-index: 1;
+}
+
+/* Unmistakable IR Locate highlight — overrides BOTH Solid and Glass card rules */
+.ws-ir-locate-highlight {
+  background: rgba(254, 243, 199, 0.88) !important;
+  border-color: #f59e0b !important;
+  box-shadow: 0 0 0 2.5px #f59e0b, 0 0 22px rgba(245, 158, 11, 0.36) !important;
+  border-radius: 12px;
+  transition: box-shadow 200ms ease, background-color 200ms ease !important;
+}
+.dark .ws-ir-locate-highlight {
+  background: rgba(245, 158, 11, 0.22) !important;
+  border-color: #fbbf24 !important;
+  box-shadow: 0 0 0 2.5px #fbbf24, 0 0 24px rgba(251, 191, 36, 0.32) !important;
+}
+
+/* ============================================================================
+ * Sidebar Aceternity Motion & Neutral Color Polish (preserves existing layout)
+ * ============================================================================ */
+html:not([data-ui-surface="glass"]) .ws-sidebar-glass,
+html:not([data-ui-surface="glass"]) .workspace-sidebar {
+  background: #f5f5f5 !important;
+  border-right-color: #e5e5e5 !important;
+}
+html.dark:not([data-ui-surface="glass"]) .ws-sidebar-glass,
+html.dark:not([data-ui-surface="glass"]) .workspace-sidebar {
+  background: #262626 !important;
+  border-right-color: #404040 !important;
+}
+
+.workspace-sidebar {
+  transition: width 280ms cubic-bezier(0.22, 1, 0.36, 1), background-color 200ms ease, border-color 200ms ease !important;
+}
+
+.workspace-sidebar .ws-sidebar-brand-name,
+.workspace-sidebar .ws-sidebar-body {
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1), transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.workspace-sidebar.is-collapsed .ws-sidebar-brand-name,
+.workspace-sidebar.is-collapsed .ws-sidebar-body {
+  opacity: 0;
+  transform: translateX(-6px);
+}
+
+/* Signature Aceternity group-hover/sidebar:translate-x-1 micro-slide (150ms) */
+.workspace-sidebar .ws-sidebar-actions button > span,
+.workspace-sidebar .ws-folder-toggle .ws-folder-name,
+.workspace-sidebar .ws-chat-btn .ws-chat-title,
+.workspace-sidebar .ws-sidebar-footer button > span {
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), color 150ms ease;
+}
+.workspace-sidebar .ws-sidebar-actions button:hover > span,
+.workspace-sidebar .ws-folder-toggle:hover .ws-folder-name,
+.workspace-sidebar .ws-chat-btn:hover .ws-chat-title,
+.workspace-sidebar .ws-sidebar-footer button:hover > span {
+  transform: translateX(4px);
+}
+
+.workspace-sidebar .ws-chat-row {
+  border-radius: 10px;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+html:not([data-ui-surface="glass"]) .workspace-sidebar .ws-chat-row:hover {
+  background: rgba(0, 0, 0, 0.045);
+}
+html.dark:not([data-ui-surface="glass"]) .workspace-sidebar .ws-chat-row:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+html:not([data-ui-surface="glass"]) .workspace-sidebar .ws-chat-row.is-current {
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 0 0 1px rgba(0, 0, 0, 0.05);
+}
+html.dark:not([data-ui-surface="glass"]) .workspace-sidebar .ws-chat-row.is-current {
+  background: #171717;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+/* ============================================================================
+ * KineticHeroTitle — Silicon Shard Assembly + Luminous Sheen (ZH & EN)
+ * ============================================================================ */
+.ws-kinetic-title {
+  position: relative;
+  display: inline-block;
+}
+
+.ws-kinetic-space {
+  display: inline-block;
+  width: 0.32em;
+}
+
+.ws-kinetic-shard {
+  display: inline-block;
+  will-change: transform, opacity, filter;
+  animation:
+    ws-shard-assemble 720ms cubic-bezier(0.16, 1, 0.3, 1) var(--shard-delay, 0ms) both,
+    ws-shard-sheen 1200ms cubic-bezier(0.22, 1, 0.36, 1) calc(var(--shard-delay, 0ms) + 380ms) both;
+}
+
+.ws-kinetic-subtitle {
+  animation: ws-subtitle-reveal 780ms cubic-bezier(0.16, 1, 0.3, 1) 420ms both;
+}
+
+@keyframes ws-shard-assemble {
+  0% {
+    opacity: 0;
+    transform: translate3d(var(--sx, 0px), var(--sy, 14px), 0) rotate(var(--sr, 0deg)) scale(0.74);
+    filter: blur(8px);
+  }
+  65% {
+    opacity: 1;
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes ws-shard-sheen {
+  0%, 100% {
+    color: inherit;
+    text-shadow: none;
+  }
+  45% {
+    color: #2563eb;
+    text-shadow: 0 0 18px rgba(37, 99, 235, 0.24);
+  }
+}
+.dark .ws-kinetic-shard {
+  animation:
+    ws-shard-assemble 720ms cubic-bezier(0.16, 1, 0.3, 1) var(--shard-delay, 0ms) both,
+    ws-shard-sheen-dark 1200ms cubic-bezier(0.22, 1, 0.36, 1) calc(var(--shard-delay, 0ms) + 380ms) both;
+}
+@keyframes ws-shard-sheen-dark {
+  0%, 100% {
+    color: inherit;
+    text-shadow: none;
+  }
+  45% {
+    color: #60a5fa;
+    text-shadow: 0 0 22px rgba(96, 165, 250, 0.36);
+  }
+}
+
+@keyframes ws-subtitle-reveal {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+    letter-spacing: 0.14em;
+    filter: blur(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    letter-spacing: normal;
+    filter: blur(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ws-kinetic-shard,
+  .ws-kinetic-subtitle {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    filter: none !important;
+  }
+  .workspace-sidebar,
+  .workspace-sidebar * {
+    transition-duration: 0.01ms !important;
+  }
 }

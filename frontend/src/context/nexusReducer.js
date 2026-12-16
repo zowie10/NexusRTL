@@ -1,10 +1,11 @@
-import { frontendToBackendIR } from '../data/irConverter.js';
+import { frontendToBackendIR, backendToFrontendIR } from '../data/irConverter.js';
 import { buildIRChanges } from '../data/irChanges.js';
+import { buildFixHistoryEntry, planLinkedUndo, revertEntriesOnIR } from '../data/irUndo.js';
 
 const IR_MUTATIONS = new Set([
   'SET_IR_DATA', 'APPLY_IR_FIX', 'UPDATE_INTERFACE', 'UPDATE_TIMING_FSM',
   'UPDATE_CONTROL_DATA', 'UPDATE_CONSTRAINT', 'SET_NOTES', 'SET_EXCEPTION_LOGIC',
-  'RESTORE_IR_SNAPSHOT', 'UNDO_RESOLVE', 'RESET_ALL', 'SET_MODULE_NAME', 'SET_FSM_DETAILS',
+  'RESTORE_IR_SNAPSHOT', 'UNDO_IR_FIX', 'UNDO_RESOLVE', 'RESET_ALL', 'SET_MODULE_NAME', 'SET_FSM_DETAILS',
 ]);
 
 export function resolveDesignModelConfig(state) {
@@ -59,11 +60,12 @@ export function nexusReducer(state, action) {
   const next = reduceNexusState(state, action);
   const changed = IR_MUTATIONS.has(action.type) || ((action.type === 'SET_AUTH' || (action.type === 'SET_PROVIDERS' && action.payload.isAuthenticated)) && state.isDemoMode);
   if (changed && next !== state) {
+    const preserveUndo = action.type === 'APPLY_IR_FIX' || action.type === 'UNDO_IR_FIX' || action.type === 'RESTORE_IR_SNAPSHOT';
     return { ...next, irRevision: (state.irRevision || 0) + 1, checkedRevision: null,
       checkStatus: 'unchecked', generateLocked: true, currentStage: Math.min(next.currentStage, 2),
-      rtlCode: '', hasGeneratedRTL: false, tbCode: '', simOutput: '', waveformUrl: '', checkPending: false,
-      showUndoBar: action.type === 'APPLY_IR_FIX',
-      irSnapshotBeforeFix: action.type === 'APPLY_IR_FIX' ? next.irSnapshotBeforeFix : null,
+      rtlCode: '', hasGeneratedRTL: false, tbCode: '', simOutput: '', waveformUrl: '', waveformData: null, checkPending: false,
+      showUndoBar: action.type === 'APPLY_IR_FIX' || (preserveUndo && Boolean(next.irSnapshotBeforeFix)),
+      irSnapshotBeforeFix: preserveUndo ? next.irSnapshotBeforeFix : null,
       messages: (next.messages || []).map(m => m.status === 'pending' || m.status === 'streaming' ? { ...m, status: 'stale', content: 'IR 已变更，此请求结果不再应用。' } : m) };
   }
   return { ...next, generateLocked: next.checkStatus !== 'passed' || next.checkedRevision !== next.irRevision
@@ -113,6 +115,7 @@ export const ActionTypes = {
   // 撤销
   SAVE_IR_SNAPSHOT: 'SAVE_IR_SNAPSHOT',
   RESTORE_IR_SNAPSHOT: 'RESTORE_IR_SNAPSHOT',
+  UNDO_IR_FIX: 'UNDO_IR_FIX',
   UNDO_RESOLVE: 'UNDO_RESOLVE',
 
   // 降级弹窗
@@ -225,6 +228,7 @@ function reduceNexusState(state, action) {
         moduleName: action.payload.moduleName || action.payload.backendIR?.module_name || 'unnamed_module',
         fsmDetails: action.payload.fsmDetails || action.payload.backendIR?.timing_fsm || null,
         lastIRFix: null,
+        irFixHistory: [],
         interfaceDefs: action.payload.interfaceDefs,
         timingFSM: action.payload.timingFSM,
         controlDataFlow: action.payload.controlDataFlow || [
@@ -250,9 +254,35 @@ function reduceNexusState(state, action) {
         exceptionLogic: state.exceptionLogic,
         defects: state.defects,
       };
+      const beforeBackendIR = frontendToBackendIR(state);
+      const afterBackendIR = frontendToBackendIR(action.payload);
       const diff = _computeFieldDiff(state, action.payload);
-      const changes = buildIRChanges(frontendToBackendIR(state), frontendToBackendIR(action.payload));
+      const changes = buildIRChanges(beforeBackendIR, afterBackendIR);
       console.log('[APPLY_IR_FIX] diff computed:', JSON.stringify(diff));
+      const nextRevision = (state.irRevision || 0) + 1;
+      const defectIds = action.meta?.defectIds || (action.defectId ? [action.defectId] : []);
+      const targetTitle = action.meta?.targetTitle || '';
+      const fixReport = {
+        changes,
+        defectId: action.defectId || null,
+        defectIds,
+        targetTitle,
+        appliedSolution: action.meta?.appliedSolution || '',
+        solutionByDefectId: action.meta?.solutionByDefectId || null,
+        revision: nextRevision,
+        undone: false,
+      };
+      const historyEntry = buildFixHistoryEntry({
+        beforeIR: beforeBackendIR,
+        afterIR: afterBackendIR,
+        beforeSnapshot: snapshot,
+        revision: nextRevision,
+        eventId: action.eventId || null,
+        defectIds,
+        targetTitle,
+        changes,
+      });
+      const nextHistory = [...(state.irFixHistory || []), historyEntry].slice(-30);
       return {
         ...state,
         backendIR: action.payload.backendIR || null,
@@ -265,9 +295,10 @@ function reduceNexusState(state, action) {
         notes: action.payload.notes,
         exceptionLogic: action.payload.exceptionLogic,
         highlightedCells: diff,
-        lastIRFix: { changes, defectId: action.defectId || null, revision: (state.irRevision || 0) + 1, undone: false },
-        messages: [...(state.messages || []).filter(m => m.id !== action.eventId), { id: action.eventId || `fix-${Date.now()}`, kind: 'fix', role: 'assistant', status: 'complete', revision: (state.irRevision || 0) + 1,
-          content: 'IR 修复完成', report: { changes, defectId: action.defectId || null, revision: (state.irRevision || 0) + 1, undone: false } }],
+        lastIRFix: fixReport,
+        irFixHistory: nextHistory,
+        messages: [...(state.messages || []).filter(m => m.id !== action.eventId), { id: action.eventId || `fix-${Date.now()}`, kind: 'fix', role: 'assistant', status: 'complete', revision: nextRevision,
+          content: 'IR 修复完成', report: fixReport }],
         irSnapshotBeforeFix: snapshot,
         showUndoBar: true,
       };
@@ -331,7 +362,7 @@ function reduceNexusState(state, action) {
 
     // RTL
     case ActionTypes.SET_RTL_CODE:
-      return { ...state, rtlCode: action.payload, hasGeneratedRTL: false, tbCode: '', simOutput: '', waveformUrl: '' };
+      return { ...state, rtlCode: action.payload, hasGeneratedRTL: false, tbCode: '', simOutput: '', waveformUrl: '', waveformData: null };
 
     case ActionTypes.APPEND_RTL_CODE:
       return { ...state, rtlCode: state.rtlCode + action.payload };
@@ -347,6 +378,8 @@ function reduceNexusState(state, action) {
       return { ...state, simRunning: action.payload };
     case 'SET_WAVEFORM':
       return { ...state, waveformUrl: action.payload };
+    case 'SET_WAVEFORM_DATA':
+      return { ...state, waveformData: action.payload };
 
     // 锁定
     case ActionTypes.SET_GENERATE_LOCKED:
@@ -359,7 +392,85 @@ function reduceNexusState(state, action) {
     // 撤销快照
     case ActionTypes.SAVE_IR_SNAPSHOT:
       return { ...state, irSnapshotBeforeFix: action.payload, showUndoBar: true };
+    case ActionTypes.UNDO_IR_FIX:
     case ActionTypes.RESTORE_IR_SNAPSHOT: {
+      const history = state.irFixHistory || [];
+      const activeHistory = history.filter(e => e && !e.undone);
+      const targetRevision = action.type === ActionTypes.UNDO_IR_FIX
+        ? (action.targetRevision ?? action.revision)
+        : activeHistory.at(-1)?.revision;
+
+      // Multi-step surgical undo with transitive dependency rollback
+      if (targetRevision !== undefined && activeHistory.length > 0) {
+        const plan = planLinkedUndo(history, targetRevision);
+        if (!plan.entries.length) return state;
+        const undoneSet = new Set(plan.revisions);
+        const remainingActive = activeHistory.filter(e => !undoneSet.has(e.revision));
+        const earliest = plan.entries[0];
+        const latestAffected = plan.entries.at(-1);
+        const currentBackendIR = frontendToBackendIR(state);
+        const isPureTail = !remainingActive.some(e => e.revision > earliest.revision)
+          && JSON.stringify(currentBackendIR) === JSON.stringify(latestAffected.afterIR);
+
+        let restoredIRFields;
+        if (isPureTail && earliest.beforeSnapshot) {
+          restoredIRFields = {
+            backendIR: earliest.beforeSnapshot.backendIR || null,
+            moduleName: earliest.beforeSnapshot.moduleName,
+            fsmDetails: earliest.beforeSnapshot.fsmDetails,
+            interfaceDefs: earliest.beforeSnapshot.interfaceDefs,
+            timingFSM: earliest.beforeSnapshot.timingFSM,
+            controlDataFlow: earliest.beforeSnapshot.controlDataFlow,
+            constraints: earliest.beforeSnapshot.constraints,
+            notes: earliest.beforeSnapshot.notes,
+            exceptionLogic: earliest.beforeSnapshot.exceptionLogic,
+          };
+        } else {
+          const revertedBackend = revertEntriesOnIR(currentBackendIR, plan.entries, remainingActive);
+          const revertedFrontend = backendToFrontendIR(revertedBackend);
+          restoredIRFields = {
+            backendIR: revertedFrontend.backendIR || revertedBackend,
+            moduleName: revertedFrontend.moduleName || revertedBackend.module_name || 'unnamed_module',
+            fsmDetails: revertedFrontend.fsmDetails || revertedBackend.timing_fsm || null,
+            interfaceDefs: revertedFrontend.interfaceDefs,
+            timingFSM: revertedFrontend.timingFSM,
+            controlDataFlow: revertedFrontend.controlDataFlow || [...(revertedFrontend.triggerSources || []), ...(revertedFrontend.dataPathLogic || [])],
+            constraints: revertedFrontend.constraints,
+            notes: revertedFrontend.notes,
+            exceptionLogic: revertedFrontend.exceptionLogic,
+          };
+        }
+
+        const restoredDefects = (isPureTail && earliest.beforeSnapshot?.defects)
+          ? earliest.beforeSnapshot.defects
+          : state.defects;
+        const hasFatal = (restoredDefects || []).some(d => d.type === 'fatal' && !d.ignored && !d.resolved);
+        const nextHistory = history.map(e => undoneSet.has(e.revision) ? { ...e, undone: true } : e);
+        const nextMessages = (state.messages || []).map(m =>
+          m.kind === 'fix' && undoneSet.has(m.revision)
+            ? { ...m, report: { ...m.report, undone: true } }
+            : m
+        );
+        const nextLatestActive = remainingActive.at(-1) || null;
+        const nextLastIRFix = state.lastIRFix && undoneSet.has(state.lastIRFix.revision)
+          ? { ...state.lastIRFix, undone: true }
+          : state.lastIRFix;
+
+        return {
+          ...state,
+          ...restoredIRFields,
+          defects: restoredDefects,
+          irFixHistory: nextHistory,
+          lastIRFix: nextLastIRFix,
+          messages: nextMessages,
+          highlightedCells: {},
+          generateLocked: hasFatal,
+          irSnapshotBeforeFix: nextLatestActive?.beforeSnapshot || null,
+          showUndoBar: Boolean(nextLatestActive),
+        };
+      }
+
+      // Legacy fallback when irFixHistory is empty
       if (!state.irSnapshotBeforeFix) return state;
       const restoredDefects = state.irSnapshotBeforeFix.defects || state.defects;
       const hasFatal = restoredDefects.some(d => d.type === 'fatal' && !d.ignored && !d.resolved);
@@ -377,6 +488,7 @@ function reduceNexusState(state, action) {
         notes: state.irSnapshotBeforeFix.notes,
         exceptionLogic: state.irSnapshotBeforeFix.exceptionLogic,
         defects: restoredDefects,
+        highlightedCells: {},
         generateLocked: hasFatal,
         irSnapshotBeforeFix: null,
         showUndoBar: false,
@@ -405,6 +517,7 @@ function reduceNexusState(state, action) {
         constraints: restore.constraints || state.constraints,
         notes: restore.notes ?? state.notes,
         exceptionLogic: restore.exceptionLogic ?? state.exceptionLogic,
+        highlightedCells: {},
         irSnapshotBeforeFix: null,
         showUndoBar: false,
       };
@@ -441,6 +554,7 @@ function reduceNexusState(state, action) {
         moduleName: 'unnamed_module',
         fsmDetails: null,
         lastIRFix: null,
+        irFixHistory: [],
         interfaceDefs: [],
         timingFSM: [],
         controlDataFlow: [],
@@ -453,6 +567,7 @@ function reduceNexusState(state, action) {
         tbCode: '',
         simOutput: '',
         waveformUrl: '',
+        waveformData: null,
         highlightedCells: {},
         showUndoBar: false,
         generateLocked: false,

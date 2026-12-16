@@ -285,26 +285,44 @@ class StaticChecker:
         if not notes:
             return
 
-        # 用正则提取所有 ⚠️ 声明（notes 可能用换行或分号拼接多条）
-        warnings_found = re.findall(r'⚠️[^；;\n]*', notes)
-        if not warnings_found:
+        # 用正则提取所有 ⚠️ 声明（notes 可能用换行或分号拼接多条），按出现顺序去重
+        raw_warnings = re.findall(r'⚠️[^；;\n]*', notes)
+        if not raw_warnings:
             return
 
-        # 为每条声明提取参数名
+        warnings_found = []
+        seen_warnings = set()
         param_names = []
-        for w in warnings_found:
+        seen_params = set()
+        for w in raw_warnings:
             clean = w.lstrip("⚠️").strip()
-            m = re.match(r"未指定(.+?)，", clean)
-            param_names.append(m.group(1) if m else clean[:20])
+            if not clean or clean in seen_warnings:
+                continue
+            seen_warnings.add(clean)
+            # 先剥离括号内冗长解释，避免截断成半个未闭合括号
+            no_paren = re.sub(r'（[^）]*）|\([^)]*\)', '', clean).strip()
+            m = re.match(r"未指定\s*([^，,。；;：:]+)", no_paren)
+            if m:
+                pname = m.group(1).strip()
+            else:
+                head = re.split(r'[，,。；;]', no_paren)[0].strip()
+                pname = head[:24].rstrip('（(').strip() or clean[:18].rstrip('（(').strip()
+            if pname and pname not in seen_params:
+                seen_params.add(pname)
+                param_names.append(pname)
+                warnings_found.append(clean)
 
-        # 生成真实可选项：全盘接受 + 每参数接受
+        if not param_names:
+            return
+
+        # 生成去重后的真实可选项：全盘接受 + 每参数接受
         options = ["✅ 全盘接受所有默认值并确认"]
         options += [f"接受默认：{p} 并确认" for p in param_names]
 
         self.ctx.warn(
             f"信息缺失提醒（{len(param_names)} 项未指定）",
             "以下参数未在需求中明确，已按默认策略补全，建议确认：\n" +
-            "\n".join(f"  ⚠️ {w.lstrip('⚠️').strip()}" for w in warnings_found),
+            "\n".join(f"  ⚠️ {w}" for w in warnings_found),
             "请问以下参数是否全部接受默认值？", "notes",
             options)
 
@@ -628,7 +646,8 @@ class StaticChecker:
                         "", f"data_path_logic[{dp.name}]",
                         ["设 source_type='derived'", "description 改写为需求语义而非实现描述"])
 
-    def check_clock_signal_validity(self):
+
+    def check_clock_signal_validity(self):
         """[Warning] clk 信号必须是 1 位 input"""
         for s in self.ir.interface_def:
             if str(s.name).lower() in ("clk", "clock", "clk_i", "sys_clk", "aclk"):

@@ -58,6 +58,7 @@
 // COPY VERBATIM. MIT — https://github.com/bilalgursen/liquid-glass
 
 import { Children, createContext, useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react'
+import { useUiSurface } from '../../lib/uiSurface'
 
 import { drawAround, drawDom } from './dom-snapshot'
 import { GLOW, GLOW_SMALL, GOOEY, HANDED_ON, MENU, MORPH, MORPH_GLOW, MORPH_GLOW_SMALL, QUICK, SPRINGS, TEMPO_CSS, clamp, getGlassEngine, lerp, mixRgb, rgbCss, smooth, stepSpring, surfaceColorOf, tempoOf, type GlassEngine, type GlassTempo, type GlassLens, type GlassView, type Rgb, type Spring } from './engine'
@@ -1665,10 +1666,22 @@ const canvasStyle = { position: 'absolute', zIndex: -1, maxWidth: 'none', pointe
 
 /** The surface's share of the glass: the first child of the popup's content. */
 export function GlassPopupSurface({ popup: morph }: { popup: GlassPopup }) {
+  const uiSurface = useUiSurface()
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const holdRef = useRef<HTMLSpanElement>(null)
   const shadowRef = useRef<HTMLSpanElement>(null)
-  useEffect(() => morph.setPanel(canvasRef.current, holdRef.current, shadowRef.current), [morph])
+  useEffect(() => {
+    const content = canvasRef.current?.parentElement
+    if (uiSurface === 'solid') {
+      if (content) content.dataset.glassOff = ''
+      return () => {
+        if (content) delete content.dataset.glassOff
+      }
+    }
+    if (content) delete content.dataset.glassOff
+    return morph.setPanel(canvasRef.current, holdRef.current, shadowRef.current)
+  }, [morph, uiSurface])
+  if (uiSurface === 'solid') return <span ref={canvasRef as unknown as React.RefObject<HTMLSpanElement>} aria-hidden style={{ display: 'none' }} />
   return (
     <>
       <canvas ref={canvasRef} aria-hidden style={canvasStyle} />
@@ -1680,8 +1693,13 @@ export function GlassPopupSurface({ popup: morph }: { popup: GlassPopup }) {
 
 /** The anchor's share of the glass: the first child of the control that opens the popup. */
 export function GlassPopupAnchor({ popup }: { popup: GlassPopup }) {
+  const uiSurface = useUiSurface()
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  useEffect(() => popup.setTrigger(canvasRef.current), [popup])
+  useEffect(() => {
+    if (uiSurface === 'solid') return
+    return popup.setTrigger(canvasRef.current)
+  }, [popup, uiSurface])
+  if (uiSurface === 'solid') return null
   return (
     <>
       <GlassStyles />

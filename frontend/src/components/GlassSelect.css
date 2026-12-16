@@ -1,4 +1,21 @@
 .glass-select { min-width: 0; }
+.ws-ir-signed-select .glass-select-trigger {
+  min-height: 24px;
+  height: 24px;
+  padding: 0 4px 0 6px;
+  gap: 2px;
+  font-size: 11px;
+  border-radius: 6px;
+  line-height: 1;
+}
+.ws-ir-signed-select .glass-select-trigger > span {
+  flex: 1;
+  min-width: 0;
+}
+.ws-ir-signed-select .glass-select-trigger > svg {
+  width: 11px;
+  height: 11px;
+}
 .glass-select-trigger { width: 100%; min-height: 30px; display: flex; align-items: center; justify-content: space-between; gap: 9px; padding: 4px 8px; border: 1px solid var(--config-input-border, rgb(71 85 105 / 20%)); border-radius: 8px; background: var(--config-field, var(--nexus-800)); color: var(--nexus-100); text-align: left; }
 .glass-select-trigger > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .glass-select-trigger > svg { flex: none; opacity: .65; }

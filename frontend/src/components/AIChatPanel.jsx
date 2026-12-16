@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useNexus } from '../context/NexusContext';
-import { X, Send, Copy, Check, Sparkles, Loader2, Square, Trash2 } from 'lucide-react';
+import { X, Send, Copy, Check, Sparkles, Loader2, Square, Trash2, CornerDownRight } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import './AIChatPanel.css';
@@ -10,9 +10,10 @@ const INITIAL_MESSAGES = [{ id: 'c0', role: 'assistant', content: '你好！我�
 
 const ENGLISH_GREETING = 'Hi! I’m the NexusRTL AI assistant. Ask me about hardware design, RTL code, or ways to improve your design.';
 
-export default function AIChatPanel({ open, onClose, onConfigure, lang = 'zh' }) {
+export default function AIChatPanel({ open, onClose, onConfigure, contextQuote = null, onClearQuote, lang = 'zh' }) {
   const en = lang === 'en';
   const { state, providers, activeProviderId, setWorkspaceUI, sessionFetch, isSessionVisible: isSessionCurrent } = useNexus();
+  const textareaRef = useRef(null);
   const messages = state.workspaceUI?.assistantMessages || INITIAL_MESSAGES;
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
@@ -23,6 +24,10 @@ export default function AIChatPanel({ open, onClose, onConfigure, lang = 'zh' })
   const [copiedId, setCopiedId] = useState(null);
   const bottomRef = useRef(null);
   const abortRef = useRef(null);
+  const contextQuoteRef = useRef(contextQuote);
+  contextQuoteRef.current = contextQuote;
+  const onClearQuoteRef = useRef(onClearQuote);
+  onClearQuoteRef.current = onClearQuote;
 
   // Independent model selection: defaults to workspace model, never mutates workspace/design model.
   const assistantOverride = state.workspaceUI?.assistantModel || null;
@@ -49,12 +54,34 @@ export default function AIChatPanel({ open, onClose, onConfigure, lang = 'zh' })
     setLoading(false);
   }, []);
 
-  const send = useCallback(async () => {
-    const text = input.trim();
+  useEffect(() => {
+    if (open && contextQuote) {
+      const t = setTimeout(() => textareaRef.current?.focus(), 80);
+      return () => clearTimeout(t);
+    }
+    return undefined;
+  }, [open, contextQuote]);
+
+  const send = useCallback(async (overrideText) => {
+    const rawText = typeof overrideText === 'string' ? overrideText : input;
+    const text = rawText.trim();
     if (!text || loading) return;
-    const userMsg = { id: 'u' + Date.now(), role: 'user', content: text };
+    const activeQuote = contextQuoteRef.current || contextQuote;
+    const displayContent = activeQuote
+      ? `↪ [${activeQuote.title}]\n${text}`
+      : text;
+    const llmPromptContent = activeQuote
+      ? [
+          `我正在处理当前模块（${state.moduleName || 'unnamed_module'}）的静态检查项：「${activeQuote.title}」。`,
+          activeQuote.description ? `检查说明：${activeQuote.description}` : '',
+          activeQuote.options?.length ? `可选预设方案：${activeQuote.options.join(' / ')}` : '',
+          `我的问题是：${text}`,
+        ].filter(Boolean).join('\n')
+      : text;
+    const userMsg = { id: 'u' + Date.now(), role: 'user', content: displayContent, llmContent: llmPromptContent };
     setMessages(prev => [...prev, userMsg]);
-    setInput('');
+    if (typeof overrideText !== 'string') setInput('');
+    if (activeQuote) onClearQuoteRef.current?.();
     setLoading(true);
 
     const aiMsg = { id: 'a' + Date.now(), role: 'assistant', content: '' };
@@ -73,7 +100,7 @@ export default function AIChatPanel({ open, onClose, onConfigure, lang = 'zh' })
           model_name: effectiveModel, api_protocol: effectiveApiProtocol,
           messages: [
             { role: 'system', content: 'Reply in the language of the latest user question. Use Chinese for a Chinese question and English for an English question. Preserve code and technical identifiers as written.' },
-            ...[...messages, userMsg].filter(m => m.id !== 'c0' && !m.failed).map(m => ({ role: m.role, content: m.content })),
+            ...[...messages, userMsg].filter(m => m.id !== 'c0' && !m.failed).map(m => ({ role: m.role, content: m.llmContent || m.content })),
           ],
         }),
       });
@@ -127,7 +154,7 @@ export default function AIChatPanel({ open, onClose, onConfigure, lang = 'zh' })
       if (abortRef.current === controller) abortRef.current = null;
       setLoading(false);
     }
-  }, [input, loading, messages, state.apiUrl, effectiveApiUrl, effectiveApiKey, effectiveModel, effectiveApiProtocol, isSessionCurrent, sessionFetch, setInput, setMessages, en]);
+  }, [input, loading, messages, contextQuote, onClearQuote, state.apiUrl, state.moduleName, effectiveApiUrl, effectiveApiKey, effectiveModel, effectiveApiProtocol, isSessionCurrent, sessionFetch, setInput, setMessages, en]);
 
   const handleKeyDown = e => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
@@ -163,8 +190,8 @@ export default function AIChatPanel({ open, onClose, onConfigure, lang = 'zh' })
 
   return (
     <>
-      {/* 遮罩层 */}
-      <div className={`fixed inset-0 z-40 bg-slate-950/20 backdrop-blur-[2px] transition-opacity duration-300 ${open ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
+      {/* 透明点击关闭遮罩层（不压暗主界面色彩，液态玻璃模式下保持通透明亮） */}
+      <div className={`fixed inset-0 z-40 bg-transparent transition-opacity duration-200 ${open ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
         onClick={onClose} />
       {/* 抽屉面板 */}
       <div className={`ai-chat-drawer fixed top-0 right-0 z-50 h-full w-[440px] max-w-[92vw] flex flex-col
@@ -226,8 +253,36 @@ export default function AIChatPanel({ open, onClose, onConfigure, lang = 'zh' })
         {/* 底部悬浮输入框 */}
         <div className="ai-chat-footer shrink-0">
           <div className="ai-chat-composer">
-            <textarea value={input} onChange={e => setInput(e.target.value)} onKeyDown={handleKeyDown}
-              placeholder={en ? 'Ask about RTL, timing, or circuit design…' : '询问硬件设计、RTL 代码或优化思路…'}
+            {contextQuote && (
+              <div className="mb-2 rounded-xl border border-blue-200 dark:border-blue-500/30 bg-blue-50/80 dark:bg-blue-500/10 px-3 py-2 text-xs">
+                <div className="flex items-center justify-between gap-2 text-blue-700 dark:text-blue-300 font-medium">
+                  <span className="inline-flex items-center gap-1.5 min-w-0">
+                    <CornerDownRight className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{en ? `Ask about: ${contextQuote.title}` : `咨询检查项：${contextQuote.title}`}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onClearQuote?.()}
+                    className="p-0.5 rounded hover:bg-blue-200/50 dark:hover:bg-blue-400/20 shrink-0"
+                    aria-label={en ? 'Remove quote' : '移除引用'}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => void send(en ? 'What does this warning mean, and which option do you recommend?' : '这条检查项是什么意思？推荐选哪个方案？')}
+                    className="px-2.5 py-1 rounded-full bg-white dark:bg-slate-800 border border-blue-200 dark:border-blue-500/30 text-[11px] text-blue-700 dark:text-blue-300 hover:bg-blue-100/70 transition-colors"
+                  >
+                    {en ? '✨ Explain & recommend' : '✨ 解释含义并推荐方案'}
+                  </button>
+                </div>
+              </div>
+            )}
+            <textarea ref={textareaRef} value={input} onChange={e => setInput(e.target.value)} onKeyDown={handleKeyDown}
+              placeholder={contextQuote ? (en ? `Ask anything about "${contextQuote.title}" (won't modify IR)…` : `针对「${contextQuote.title}」提问（仅问答解惑，不会擅自修改 IR）…`) : (en ? 'Ask about RTL, timing, or circuit design…' : '询问硬件设计、RTL 代码或优化思路…')}
               rows={2}
               className="ai-chat-textarea" />
             <div className="ai-chat-composer-bar">
@@ -245,7 +300,7 @@ export default function AIChatPanel({ open, onClose, onConfigure, lang = 'zh' })
                   <Square className="w-3.5 h-3.5" fill="currentColor" />
                 </button>
               ) : (
-                <button type="button" onClick={send} disabled={!input.trim()} className="ws-send-btn" aria-label={en ? 'Send' : '发送'}>
+                <button type="button" onClick={() => void send()} disabled={!input.trim()} className="ws-send-btn" aria-label={en ? 'Send' : '发送'}>
                   <Send className="w-3.5 h-3.5 -translate-x-[0.5px] translate-y-[0.5px]" />
                 </button>
               )}

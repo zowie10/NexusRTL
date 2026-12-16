@@ -31,13 +31,13 @@ export default function ProviderModelPicker({
     <div className="inline-flex min-w-0">
       <GlassDropdownMenu>
         <GlassDropdownMenuTrigger
-          className="!h-8 !px-3 !text-[12.5px] !font-medium !gap-1.5 max-w-full"
+          className="!h-8 !px-2.5 !text-[12px] !font-medium !gap-1 max-w-full"
           aria-label={zh ? '选择供应商与模型' : 'Select provider and model'}
         >
-          <span className="max-w-[156px] truncate">
+          <span className="max-w-[240px] truncate">
             {hasModel ? `${active.name} · ${shownModel}` : zh ? '未配置模型' : 'No model configured'}
           </span>
-          <ChevronDown size={13} className="shrink-0 opacity-60" />
+          <ChevronDown size={12} className="shrink-0 opacity-60" />
         </GlassDropdownMenuTrigger>
         <GlassDropdownMenuContent
           align="center"

@@ -1,8 +1,9 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Home, Settings, X, SlidersHorizontal, Palette, Cpu, Bell, Volume2, FolderOpen, Check, Sun, Moon, Monitor, MoreHorizontal, Trash2, RotateCcw, MessageSquare } from 'lucide-react';
+import { Home, Settings, X, SlidersHorizontal, Palette, Cpu, Bell, Volume2, FolderOpen, Check, Sun, Moon, Monitor, MoreHorizontal, Trash2, RotateCcw, MessageSquare, Layers, Sparkles } from 'lucide-react';
 import { SettingsModelsPane } from './AuthModal';
 import GlassSelect from './GlassSelect';
+import { useUiSurface, setUiSurface } from '../lib/uiSurface';
 import {
   GlassDropdownMenu,
   GlassDropdownMenuContent,
@@ -303,13 +304,15 @@ function RecentlyDeletedPane({ zh, lang, onClose }) {
   </div>;
 }
 
-export function SettingsModal({ initialTab = 'general', lang, onLanguage, theme, onTheme, onClose, ...storage }) {
+export function SettingsModal({ initialTab = 'general', modelsOnly = false, lang, onLanguage, theme, onTheme, onClose, ...storage }) {
   const id = useId();
   const dialog = useRef(null);
-  const [tab, setTab] = useState(initialTab);
+  const [tab, setTab] = useState(modelsOnly ? 'models' : initialTab);
   const { sessions } = useNexus();
+  const uiSurface = useUiSurface();
   const deletedCount = sessions.filter(row => row.hidden).length;
   const zh = lang === 'zh';
+  const activeTab = modelsOnly ? 'models' : tab;
   const navItems = [
     { id: 'general', label: zh ? '常规' : 'General', Icon: SlidersHorizontal },
     { id: 'appearance', label: zh ? '外观' : 'Appearance', Icon: Palette },
@@ -336,25 +339,27 @@ export function SettingsModal({ initialTab = 'general', lang, onLanguage, theme,
     };
   }, []);
 
-  return createPortal(<dialog ref={dialog} tabIndex={-1} className="model-config workspace-settings-modal" aria-labelledby={`${id}-title`}
+  return createPortal(<dialog ref={dialog} tabIndex={-1} className={`model-config workspace-settings-modal ${modelsOnly ? 'is-models-only' : ''}`} aria-labelledby={`${id}-title`}
     onCancel={event => { event.preventDefault(); onClose(); }}
     onClick={event => { if (event.target === dialog.current) onClose(); }}>
     <header className="model-config-header ws-settings-header">
-      <h2 id={`${id}-title`}>{zh ? '设置' : 'Settings'}</h2>
+      <h2 id={`${id}-title`}>{modelsOnly ? (zh ? '配置 API' : 'Configure API') : (zh ? '设置' : 'Settings')}</h2>
       <button type="button" className="model-config-icon ws-settings-close" onClick={onClose} aria-label={zh ? '关闭设置' : 'Close settings'}><X size={16} /></button>
     </header>
-    <div className="workspace-settings-layout">
-      <nav className="workspace-settings-nav" aria-label={zh ? '设置分类' : 'Settings sections'}>
-        {navItems.map(({ id: item, label, Icon, badge }) => (
-          <button key={item} type="button" aria-current={tab === item ? 'true' : undefined} onClick={() => setTab(item)}>
-            <span className="ws-settings-nav-icon"><Icon size={14} /></span>
-            <span className="ws-settings-nav-label">{label}</span>
-            {badge > 0 && <span className="ws-settings-nav-badge">{badge}</span>}
-          </button>
-        ))}
-      </nav>
-      <section className="workspace-settings-content" aria-label={labels[tab]}>
-        {tab === 'general' && <div className="ws-settings-pane">
+    <div className={`workspace-settings-layout ${modelsOnly ? 'is-models-only' : ''}`}>
+      {!modelsOnly && (
+        <nav className="workspace-settings-nav" aria-label={zh ? '设置分类' : 'Settings sections'}>
+          {navItems.map(({ id: item, label, Icon, badge }) => (
+            <button key={item} type="button" aria-current={activeTab === item ? 'true' : undefined} onClick={() => setTab(item)}>
+              <span className="ws-settings-nav-icon"><Icon size={14} /></span>
+              <span className="ws-settings-nav-label">{label}</span>
+              {badge > 0 && <span className="ws-settings-nav-badge">{badge}</span>}
+            </button>
+          ))}
+        </nav>
+      )}
+      <section className="workspace-settings-content" aria-label={labels[activeTab]}>
+        {activeTab === 'general' && <div className="ws-settings-pane">
           <h3>{labels.general}</h3>
           <div className="ws-settings-card">
             <div className="workspace-settings-section">
@@ -367,7 +372,7 @@ export function SettingsModal({ initialTab = 'general', lang, onLanguage, theme,
           </div>
           <StorageSettings zh={zh} {...storage} />
         </div>}
-        {tab === 'appearance' && <div className="ws-settings-pane">
+        {activeTab === 'appearance' && <div className="ws-settings-pane">
           <h3>{labels.appearance}</h3>
           <div className="ws-settings-card">
             <div className="ws-settings-card-head">
@@ -406,10 +411,39 @@ export function SettingsModal({ initialTab = 'general', lang, onLanguage, theme,
               })}
             </div>
           </div>
+          <div className="ws-settings-card">
+            <div className="ws-settings-card-head">
+              <label>{zh ? '界面质感' : 'Surface style'}</label>
+              <p>{zh ? '默认使用纯色实底的基础工程风格以保证零延迟；可按需切换为液态玻璃质感。' : 'Default solid engineering UI for zero latency, or opt in to Liquid Glass translucency.'}</p>
+            </div>
+            <div className="ws-theme-grid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }} role="radiogroup" aria-label={zh ? '界面质感' : 'Surface style'}>
+              {[
+                { value: 'solid', label: zh ? '基础工程' : 'Pure Solid', desc: zh ? '纯色实底 · 零延迟' : 'Crisp solid · fast', Icon: Layers },
+                { value: 'glass', label: zh ? '液态玻璃' : 'Liquid Glass', desc: zh ? '轻量毛玻璃折射' : 'Translucent glass', Icon: Sparkles },
+              ].map(({ value, label, desc, Icon }) => {
+                const active = uiSurface === value;
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => setUiSurface(value)}
+                    className={`ws-theme-card ${active ? 'is-active' : ''}`}
+                  >
+                    <span className="ws-theme-card-icon"><Icon size={16} /></span>
+                    <span className="ws-theme-card-label">{label}</span>
+                    <span className="ws-theme-card-desc">{desc}</span>
+                    {active && <span className="ws-theme-card-check"><Check size={12} strokeWidth={2.5} /></span>}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>}
-        {tab === 'notifications' && <NotificationSettings zh={zh} />}
-        {tab === 'models' && <SettingsModelsPane embedded lang={lang} />}
-        {tab === 'trash' && <RecentlyDeletedPane zh={zh} lang={lang} onClose={onClose} />}
+        {activeTab === 'notifications' && <NotificationSettings zh={zh} />}
+        {activeTab === 'models' && <SettingsModelsPane embedded lang={lang} />}
+        {activeTab === 'trash' && <RecentlyDeletedPane zh={zh} lang={lang} onClose={onClose} />}
       </section>
     </div>
   </dialog>, document.body);

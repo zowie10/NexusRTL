@@ -76,7 +76,7 @@ function AppContent() {
     return () => { cancelled = true; };
   }, [apiUrl, needsStorage]);
 
-  const settings = settingsTab && <SettingsModal key={settingsTab} initialTab={settingsTab} lang={lang} onLanguage={setLang} theme={theme} onTheme={setTheme} onClose={() => setSettingsTab(null)} apiUrl={apiUrl} storageConfig={storageConfig} storageError={storageError} onStorageChange={config => { setStorageConfig(config); setStorageError(''); }} />;
+  const settings = settingsTab && <SettingsModal key={settingsTab} initialTab={settingsTab} modelsOnly={page !== 'workspace'} lang={lang} onLanguage={setLang} theme={theme} onTheme={setTheme} onClose={() => setSettingsTab(null)} apiUrl={apiUrl} storageConfig={storageConfig} storageError={storageError} onStorageChange={config => { setStorageConfig(config); setStorageError(''); }} />;
   const hasProviderConfig = providerConfig(state).isAuthenticated;
 
   useLayoutEffect(() => {
