@@ -64,6 +64,28 @@ export function cleanDefectOptions(rawOptions = []) {
 }
 
 /**
+ * Determine whether a defect's preset pills support multi-select
+ * (e.g., "信息缺失提醒" where option 0 is "全盘接受所有默认值并确认" and options 1..N are individual defaults).
+ */
+export function isMultiSelectDefect(defect, options = []) {
+  if (!Array.isArray(options) || options.length < 3) return false;
+  const firstIsAcceptAll = /全盘接受/.test(options[0] || '');
+  const individualDefaults = options.filter(opt => /^接受默认[：:]/.test(opt)).length;
+  return firstIsAcceptAll && individualDefaults >= 2;
+}
+
+function getSelectedList(stagedValue) {
+  if (!stagedValue) return [];
+  if (Array.isArray(stagedValue)) return stagedValue.filter(Boolean);
+  return [stagedValue];
+}
+
+function formatStagedSolution(stagedValue) {
+  const list = getSelectedList(stagedValue);
+  return list.join('；');
+}
+
+/**
  * Group multiple defects sharing the same rule prefix + severity into a single compact card.
  */
 export function groupDefects(defects = []) {
@@ -384,6 +406,7 @@ export default function DiagnosticMatrix({
   const [popoverState, setPopoverState] = useState(null);
   const [repairingKey, setRepairingKey] = useState(null);
   const [committing, setCommitting] = useState(false);
+  const [fixError, setFixError] = useState('');
   const [snapshotOpen, setSnapshotOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(() => {
     if (typeof window === 'undefined') return true;
@@ -407,21 +430,47 @@ export default function DiagnosticMatrix({
   const shouldCollapse = historical;
 
   const activeStagedEntries = useMemo(() => {
-    return Object.entries(staged).filter(([id, val]) => {
-      if (!val) return false;
-      const d = defects.find(item => item.id === id);
-      return d && !d.ignored && !repairedIds.has(d.id);
-    });
-  }, [staged, defects, repairedIds]);
+    const manualDoneIds = new Set();
+    for (const g of groups) {
+      if (manualMarks[g.key] === 'done') {
+        for (const item of g.items) manualDoneIds.add(item.id);
+      }
+    }
+    return Object.entries(staged)
+      .map(([id, val]) => [id, formatStagedSolution(val)])
+      .filter(([id, solution]) => {
+        if (!solution) return false;
+        const d = defects.find(item => item.id === id);
+        return d && !d.ignored && !repairedIds.has(d.id) && !manualDoneIds.has(d.id);
+      });
+  }, [staged, defects, repairedIds, groups, manualMarks]);
 
   const stagedCount = activeStagedEntries.length;
 
-  const toggleOption = (defectId, option) => {
+  const toggleOption = (defectId, option, multiSelect = false, acceptAllOption = '') => {
     if (busy || historical) return;
-    setStaged(prev => ({
-      ...prev,
-      [defectId]: prev[defectId] === option ? '' : option,
-    }));
+    setFixError('');
+    setStaged(prev => {
+      if (!multiSelect) {
+        return {
+          ...prev,
+          [defectId]: prev[defectId] === option ? '' : option,
+        };
+      }
+      const current = getSelectedList(prev[defectId]);
+      // Clicking "全盘接受所有默认值并确认" toggles exclusive full-accept
+      if (acceptAllOption && option === acceptAllOption) {
+        const alreadyAll = current.length === 1 && current[0] === acceptAllOption;
+        return { ...prev, [defectId]: alreadyAll ? [] : [acceptAllOption] };
+      }
+      // Clicking an individual default item removes "全盘接受" and toggles that item in/out
+      const withoutAll = current.filter(item => item !== acceptAllOption);
+      const exists = withoutAll.includes(option);
+      const nextList = exists
+        ? withoutAll.filter(item => item !== option)
+        : [...withoutAll, option];
+      return { ...prev, [defectId]: nextList };
+    });
   };
 
   const handleOpenCustomPopover = (event, group) => {
@@ -434,17 +483,22 @@ export default function DiagnosticMatrix({
   const handleDirectRepair = async (group, explicitSolution) => {
     if (busy || repairingKey) return;
     setRepairingKey(group.key);
+    setFixError('');
     try {
       const targetItems = group.items.filter(d => !d.ignored && !repairedIds.has(d.id));
       const itemsToFix = targetItems.length ? targetItems : group.items;
       const groupTitle = group.isGroup ? `${group.ruleKey}（${itemsToFix.length} 项）` : group.primary.title;
-      await onAdoptFix?.(itemsToFix, explicitSolution, { targetTitle: groupTitle });
-      setPopoverState(null);
-      setStaged(prev => {
-        const next = { ...prev };
-        for (const item of group.items) delete next[item.id];
-        return next;
-      });
+      const ok = await onAdoptFix?.(itemsToFix, explicitSolution, { targetTitle: groupTitle });
+      if (ok !== false) {
+        setPopoverState(null);
+        setStaged(prev => {
+          const next = { ...prev };
+          for (const item of group.items) delete next[item.id];
+          return next;
+        });
+      } else {
+        setFixError(copy('该项修复请求未成功，已保留你的选择，请直接重试。', 'Repair failed. Your selection was preserved — please retry.'));
+      }
     } finally {
       setRepairingKey(null);
     }
@@ -463,9 +517,14 @@ export default function DiagnosticMatrix({
     })).filter(entry => entry.defect);
     if (!decisions.length) return;
     setCommitting(true);
+    setFixError('');
     try {
-      await onCommitDecisions?.(decisions);
-      setStaged({});
+      const ok = await onCommitDecisions?.(decisions);
+      if (ok !== false) {
+        setStaged({});
+      } else {
+        setFixError(copy('批量修复请求未成功，已保留你已选的方案，请直接重试。', 'Batch repair failed. Your selected options were kept — please retry.'));
+      }
     } finally {
       setCommitting(false);
     }
@@ -475,8 +534,9 @@ export default function DiagnosticMatrix({
     if (!stagedCount || busy || committing || historical || popoverState) return undefined;
     const onKeyDown = e => {
       if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
-      const tag = document.activeElement?.tagName;
-      if (tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT') return;
+      const activeEl = document.activeElement;
+      const tag = activeEl?.tagName;
+      if (tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'A' || activeEl?.isContentEditable) return;
       if (document.querySelector('dialog:modal')) return;
       e.preventDefault();
       void handleCommit();
@@ -572,8 +632,11 @@ export default function DiagnosticMatrix({
           const allIgnored = group.items.every(d => d.ignored);
           const isGroupRepairing = repairingKey === group.key;
           const options = !group.isGroup ? cleanDefectOptions(defect.options) : [];
+          const multiSelect = !group.isGroup && isMultiSelectDefect(defect, options);
+          const acceptAllOption = multiSelect ? options[0] : '';
           const hasRow2 = !isResolved && !allIgnored && (options.length > 0 || group.isGroup);
-          const selectedOpt = !group.isGroup ? (staged[defect.id] || '') : '';
+          const selectedList = !group.isGroup ? getSelectedList(staged[defect.id]) : [];
+          const selectedOpt = formatStagedSolution(selectedList);
           const defaultAutoSolution = selectedOpt
             || options[0]
             || (group.isGroup
@@ -735,9 +798,11 @@ export default function DiagnosticMatrix({
                           <span>
                             {isGroupRepairing
                               ? copy('修复中…', 'Fixing…')
-                              : selectedOpt
-                                ? copy('修复此项', 'Apply')
-                                : copy('AI 自动修', 'Auto-fix')}
+                              : selectedList.length > 1
+                                ? copy(`修复已选(${selectedList.length})`, `Apply (${selectedList.length})`)
+                                : selectedOpt
+                                  ? copy('修复此项', 'Apply')
+                                  : copy('AI 自动修', 'Auto-fix')}
                           </span>
                         </button>
 
@@ -772,7 +837,14 @@ export default function DiagnosticMatrix({
                     {manualMarks[group.key] === 'editing' && !allRepaired && !allIgnored && (
                       <button
                         type="button"
-                        onClick={() => setManualMarks(prev => ({ ...prev, [group.key]: 'done' }))}
+                        onClick={() => {
+                          setManualMarks(prev => ({ ...prev, [group.key]: 'done' }));
+                          setStaged(prev => {
+                            const next = { ...prev };
+                            for (const item of group.items) delete next[item.id];
+                            return next;
+                          });
+                        }}
                         className="dm-action-btn is-manual-editing"
                         title={copy('右侧手动改完后点击，将该问题标记为已解决', 'Click after editing in IR panel to mark resolved')}
                       >
@@ -943,14 +1015,15 @@ export default function DiagnosticMatrix({
                     </>
                   ) : (
                     options.map((opt, idx) => {
-                      const active = selectedOpt === opt;
+                      const active = selectedList.includes(opt);
                       return (
                         <button
                           key={idx}
                           type="button"
                           disabled={busy || historical}
-                          onClick={() => toggleOption(defect.id, opt)}
+                          onClick={() => toggleOption(defect.id, opt, multiSelect, acceptAllOption)}
                           className={`dm-pill ${active ? 'is-selected' : ''}`}
+                          title={multiSelect && idx > 0 ? copy('支持多选，可勾选多个默认项一起确认', 'Multi-select supported') : undefined}
                         >
                           {active && <Check className="w-3 h-3 shrink-0" />}
                           <span>{opt}</span>
@@ -964,6 +1037,21 @@ export default function DiagnosticMatrix({
           );
         })}
       </div>
+
+      {/* Inline error feedback when repair fails (keeps selections intact so user can retry immediately) */}
+      {!historical && fixError && (
+        <div role="alert" className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-rose-200 dark:border-rose-500/35 bg-rose-50/90 dark:bg-rose-500/10 text-xs text-rose-700 dark:text-rose-300">
+          <span>{fixError}</span>
+          <button
+            type="button"
+            onClick={() => setFixError('')}
+            className="p-0.5 rounded hover:bg-rose-200/50 dark:hover:bg-rose-500/20 shrink-0"
+            aria-label={copy('关闭提示', 'Dismiss')}
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Bottom Batch Decision Staging Bar (apply selected pills without auto-recheck) */}
       {!historical && stagedCount > 0 && (

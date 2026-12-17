@@ -98,10 +98,10 @@
   inset: 0;
   z-index: 1;
   background: radial-gradient(
-    ellipse 54% 46% at 50% 48%,
-    rgba(252, 250, 245, 0.72) 0%,
-    rgba(252, 250, 245, 0.36) 52%,
-    rgba(246, 244, 237, 0.08) 100%
+    ellipse 62% 54% at 50% 48%,
+    rgba(253, 252, 249, 0.78) 0%,
+    rgba(252, 250, 246, 0.42) 54%,
+    rgba(249, 247, 242, 0.14) 100%
   );
   pointer-events: none;
 }
@@ -241,18 +241,15 @@
 .nexus-splash-footer {
   position: absolute;
   z-index: 2;
-  bottom: clamp(40px, 8vh, 80px);
+  bottom: clamp(44px, 8.5vh, 84px);
   left: 0;
   right: 0;
   margin-inline: auto;
-  width: min(336px, 82vw);
-  padding: 11px 18px 13px;
-  border-radius: 16px;
-  background: rgba(252, 250, 245, 0.58);
-  backdrop-filter: blur(12px) saturate(1.12);
-  -webkit-backdrop-filter: blur(12px) saturate(1.12);
-  border: 1px solid rgba(181, 145, 84, 0.18);
-  box-shadow: 0 10px 28px -14px rgba(56, 42, 20, 0.18);
+  width: min(296px, 78vw);
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -312,10 +309,10 @@
 .nexus-splash-progress {
   position: relative;
   width: 100%;
-  height: 2.5px;
+  height: 2px;
   overflow: hidden;
   border-radius: 9999px;
-  background: rgba(20, 20, 19, 0.09);
+  background: rgba(28, 27, 25, 0.11);
 }
 
 .nexus-splash-progress > span {

@@ -2,7 +2,11 @@
 
 <br />
 
-<img src="frontend/src/assets/LOGO3.png" alt="NexusRTL" width="320" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo-light.png" />
+  <img src="docs/assets/logo-light.png" alt="NexusRTL Studio" width="320" />
+</picture>
 
 <br /><br />
 
@@ -15,36 +19,38 @@
 <h2>先于代码，看见硅片的秩序。</h2>
 
 <p>
-  <sub>从一句自然语言，到可验证的数字硅片 &nbsp;·&nbsp; 以四维 <code>Hardware IR</code> 为核心的 AI 芯片前端设计工作台</sub>
+  <sub>从一句自然语言，到可验证的数字硅片 &nbsp;·&nbsp; 以四维 <strong>Hardware IR</strong> 为核心的 AI 芯片前端设计工作台</sub>
 </p>
 
 <br />
 
 <p>
   <a href="https://github.com/zowie10/NexusRTL/stargazers"><img src="https://img.shields.io/github/stars/zowie10/NexusRTL?style=flat-square&logo=github&labelColor=1d1d1f&color=0071e3" alt="GitHub Stars" /></a>
+  <img src="https://img.shields.io/badge/Release-v2.6.0-b59154?style=flat-square&labelColor=1d1d1f" alt="v2.6.0" />
   <a href="#license"><img src="https://img.shields.io/badge/License-MIT-0071e3?style=flat-square&labelColor=1d1d1f" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/Python-3.10+-1d1d1f?style=flat-square&logo=python&logoColor=white&labelColor=3a3a3c" alt="Python 3.10+" />
   <img src="https://img.shields.io/badge/React-19-1d1d1f?style=flat-square&logo=react&logoColor=61dafb&labelColor=3a3a3c" alt="React 19" />
-  <img src="https://img.shields.io/badge/HDL-Verilog--2001%20%7C%20SV--2012-1d1d1f?style=flat-square&labelColor=3a3a3c" alt="Verilog & SystemVerilog" />
-  <img src="https://img.shields.io/badge/Tests-134%20Passing-188038?style=flat-square&labelColor=1d1d1f" alt="134 Passing" />
+  <img src="https://img.shields.io/badge/HDL-Verilog--2001%20%7C%20SV--2017-1d1d1f?style=flat-square&labelColor=3a3a3c" alt="Verilog & SystemVerilog" />
+  <img src="https://img.shields.io/badge/Tests-145%20Passing-188038?style=flat-square&labelColor=1d1d1f" alt="145 Passing" />
 </p>
 
 <p>
   <a href="#philosophy">设计哲学</a> &nbsp;·&nbsp;
+  <a href="#gallery">界面预览</a> &nbsp;·&nbsp;
   <a href="#highlights">核心特性</a> &nbsp;·&nbsp;
   <a href="#hardware-ir">四维 IR</a> &nbsp;·&nbsp;
   <a href="#static-gate">静态门控</a> &nbsp;·&nbsp;
   <a href="#quickstart">快速开始</a> &nbsp;·&nbsp;
   <a href="#architecture">系统架构</a> &nbsp;·&nbsp;
-  <a href="#security">安全隐私</a>
+  <a href="#credits">开源致谢</a>
 </p>
 
 <br />
 
-<img src="docs/assets/workspace-preview.png" alt="NexusRTL Studio 界面预览" width="100%" />
+<img src="docs/assets/workspace-ir-live.png" alt="NexusRTL Studio 实时四维 Hardware IR 与静态检查工作区" width="100%" />
 
 <p>
-  <sub>安静、克制、高信噪比 —— 为数字 IC 前端工程师打造的沉浸式设计空间</sub>
+  <sub>安静、克制、高信噪比 —— 为数字 IC 前端工程师打造的沉浸式建模、静态门控与仿真闭环空间</sub>
 </p>
 
 </div>
@@ -79,6 +85,45 @@
 
 ---
 
+<a id="gallery"></a>
+
+## 界面预览
+
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/assets/hero-landing.png" alt="NexusRTL Studio 门户首页" width="100%" />
+      <br />
+      <strong>NexusRTL Studio 门户首页</strong><br />
+      <sub>3nm 晶圆光刻交互画布、一键克隆命令栏、滚动堆叠特性卡片与版本更新日志。</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/assets/workspace-home.png" alt="NexusRTL 极简工作区" width="100%" />
+      <br />
+      <strong>极简芯片工程工作区</strong><br />
+      <sub>多项目管理、多模型切换，支持「基础工程 / 精密硅晶 / 液态玻璃」三大质感与昼夜主题。</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/assets/workspace-ir-live.png" alt="四维 IR 与高密度静态检查矩阵" width="100%" />
+      <br />
+      <strong>四维 Hardware IR 与静态门控</strong><br />
+      <sub>两行式高密度诊断矩阵、右侧四维 IR 双向可视化编辑、单条精准撤回与无损重做。</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/assets/ai-assistant-panel.png" alt="侧边栏硬件设计 AI 助手" width="100%" />
+      <br />
+      <strong>上下文感知硬件 AI 助手</strong><br />
+      <sub>支持直接引用单条静态检查警告发起深度追问、架构权衡与修复建议评估。</sub>
+    </td>
+  </tr>
+</table>
+
+<br />
+
+---
+
 <a id="highlights"></a>
 
 ## 核心特性
@@ -90,18 +135,18 @@
       <p>将自然语言拆解为 <strong>接口定义 · 时序与状态机 · 控制与数据流 · 边界约束</strong> 四维强类型契约（Pydantic v2）。支持可视化双向编辑、定位联动高亮，一键导出 <strong>2× 高清规格长图（PNG）</strong> 与结构化 <strong><code>.ir.json</code></strong>。</p>
     </td>
     <td width="50%" valign="top">
-      <h4>零 Token 静态门控，把缺陷留在代码之外</h4>
-      <p>纯本地规则引擎 <code>StaticChecker</code> 在生成第一行 RTL 前执行确定性审查：覆盖单字符变量闭环、BFS 孤立环不可达检测、跨时钟域同步、Valid/Ready 握手、符号与位宽冲突。支持交互式澄清、AI 自愈与快照撤销。</p>
+      <h4>零 Token 静态门控与外科手术级回溯</h4>
+      <p>纯本地规则引擎 <code>StaticChecker</code> 在写码前完成确定性审查：覆盖单字符变量闭环、BFS 孤立环不可达、CDC 同步、握手对称与位宽冲突。支持批量自愈、<strong>单条精准撤回、关联字段自动联撤与一键重做（Redo）</strong>。</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h4>双标准隔离编译，看见真实的 X 与 Z</h4>
-      <p>支持 SSE 流式输出 <strong>Verilog-2001</strong> 与 <strong>SystemVerilog</strong>，编译仿真严格按标准隔离（<code>-g2005</code> / <code>-g2012</code>、<code>vlog</code> / <code>vlog -sv</code>）。内置 Icarus Verilog / Questa 自检闭环，波形图原生保留并醒目标注 <code>X</code> 不定态与 <code>Z</code> 高阻态。</p>
+      <h4>双标准隔离编译与可缩放 VCD 逻辑分析仪</h4>
+      <p>支持 SSE 流式输出 <strong>Verilog-2001</strong> 与 <strong>SystemVerilog-2017</strong>，编译严格按标准隔离（<code>-g2005</code> / <code>-g2012</code>、<code>vlog</code> / <code>vlog -sv</code>）。内置可缩放逻辑分析仪波形图，原生保留并标注 <code>X</code> 不定态与 <code>Z</code> 高阻态。</p>
     </td>
     <td width="50%" valign="top">
-      <h4>本地工程优先，一切轻盈如初</h4>
-      <p>完整支持多项目文件树管理与 <code>src / ir / tb</code> 规范归档、BYOK 多协议模型适配、内置硬件助手与三栏文档中心。Windows 配备单终端动画启动器 <code>打开.bat</code>，首次缺依赖一键安装，关闭窗口零进程残留。</p>
+      <h4>三大工程质感主题，本地优先零留存</h4>
+      <p>默认采用零模糊低延迟的<strong>「基础工程」</strong>实底，可随时切换<strong>「精密硅晶」</strong>硬件仪表风或<strong>「液态玻璃」</strong>质感；支持 BYOK 多协议密钥本地零留存、<code>src / ir / tb</code> 本地归档与 Windows 单终端一键启动器。</p>
     </td>
   </tr>
 </table>
@@ -179,7 +224,7 @@
 | 门控级别 | 检查范围 | 系统行为 |
 | :--- | :--- | :--- |
 | **Fatal（强阻断）** | 输出端口悬空、变量闭环破裂（支持 `x`/`z`/`q` 等单字母信号）、FSM 缺状态定义、核心数据流缺失、模块或接口为空 | 锁定「生成 RTL」入口（`HTTP 422`），定位字段并给出精确修复建议 |
-| **Warning（工程提示）** | BFS 状态不可达（可检出 `S1 ↔ S2` 孤立环）、复位或位宽未指定、CDC 缺同步机制、Valid/Ready 单边握手、符号歧义、算术位宽截断、溢出声明冲突 | 发起交互式追问，支持 AI 一键修复、快照回退或由工程师确认忽略 |
+| **Warning（工程提示）** | BFS 状态不可达（可检出 `S1 ↔ S2` 孤立环）、复位或位宽未指定、CDC 缺同步机制、Valid/Ready 单边握手、符号歧义、算术位宽截断、溢出声明冲突 | 高密度诊断矩阵呈现预设决策胶囊、支持单项/多选修复、自定义要求、单条精准撤回与 Redo |
 
 ### 范式对照
 
@@ -188,8 +233,8 @@
 | 四维结构化 Hardware IR | ✓ | — | ◐ (C/C++ IR) |
 | Pre-RTL 零 Token 静态门控 | ✓ | — | ◐ (综合阶段) |
 | 字段级可视化双向微调 | ✓ | — | — |
-| 缺陷交互澄清、AI 自愈与撤销 | ✓ | — | — |
-| 双标准隔离仿真与 `X`/`Z` 波形 | ✓ | — | ◐ (外部集成) |
+| 单条精准撤回、关联联撤与 Redo | ✓ | — | — |
+| 双标准隔离仿真与 `X`/`Z` 缩放波形 | ✓ | — | ◐ (外部集成) |
 | 规格长图（PNG）与 `.ir.json` 归档 | ✓ | — | ◐ (文本报告) |
 | BYOK 隐私与本地自托管 | ✓ | ✓ | — (商业授权) |
 
@@ -266,7 +311,7 @@ npm run dev
 ## 系统架构
 
 <div align="center">
-  <img src="frontend/public/%E6%9E%B6%E6%9E%84%E5%9B%BE.png" alt="NexusRTL 系统架构图" width="100%" />
+  <img src="docs/assets/architecture.png" alt="NexusRTL 系统架构图" width="100%" />
 </div>
 
 <br />
@@ -274,7 +319,7 @@ npm run dev
 ```text
 NexusRTL/
 ├── backend/
-│   ├── main.py              # FastAPI 核心服务、两阶段 NL→IR 流水线、SSE 流式生成、VCD X/Z 波形渲染
+│   ├── main.py              # FastAPI 核心服务、两阶段 NL→IR 流水线、SSE 流式生成、VCD 全量解析
 │   ├── models.py            # Pydantic v2 四维 HardwareIR 模型与同步 JSON Schema
 │   ├── static_checker.py    # 零 Token 静态检查引擎（变量闭环、BFS FSM、CDC、位宽与复位一致性）
 │   ├── simulation.py        # 隔离沙箱仿真器（Icarus Verilog / Questa，按语言标准区分编译参数）
@@ -283,10 +328,11 @@ NexusRTL/
 │   ├── storage.py           # 回环保护的本地工程归档（src / ir / tb）
 │   └── tests/               # 66 项后端单元测试
 ├── frontend/
-│   ├── src/                 # React 19 + Vite 8 工作台、双向 IR 编辑器、文档门户、2× PNG 长图引擎
-│   └── tests/               # 68 项前端单元测试
+│   ├── src/                 # React 19 + Vite 8 工作台、四维 IR 编辑器、诊断矩阵、可缩放波形分析仪
+│   └── tests/               # 79 项前端单元测试
+├── docs/assets/             # Studio 实景预览、架构图与明暗自适应矢量流水线
 ├── scripts/
-│   └── launch.py            # 单终端统一启动器（芯片动画、依赖自动安装、Job Object 进程回收）
+│   └── launch.py            # 单终端统一启动器（依赖自动安装、Job Object 进程回收）
 ├── 打开.bat                  # Windows 一键入口
 ├── Dockerfile               # 多阶段生产镜像（Node 22 + Python 3.12 + iverilog）
 └── docker-compose.yml       # 容器编排配置
@@ -298,47 +344,41 @@ NexusRTL/
 
 <a id="security"></a>
 
-## 安全与隐私
+## 安全与隐私边界
 
-- **密钥零服务端留存**：用户 API Key 仅存储于本机浏览器 `localStorage`，后端无数据库，不落盘任何用户密钥或设计对话。
-- **本机存储回环隔离**：`/api/storage/*` 本地文件归档接口默认仅允许回环地址（`127.0.0.1` / `localhost`）访问，外部来源自动 `HTTP 403` 拦截。
-- **仿真沙箱静态护栏**：编译前拦截 `$system`、`$fopen`、`$fwrite`、`$sdf_annotate`、`$readmem*`/`$writemem*`、`DPI-C` 等宿主机交互指令，全流程在隔离临时目录内限时执行。
+- **密钥仅存于本机浏览器**：所有模型 API Key 仅保存在浏览器 `localStorage` 中，随请求直发，后端不设用户数据库、不持久化任何密钥或对话日志。
+- **本地存储严格回环校验**：本地工程接口（`/api/storage/*`）强制校验回环来源（`127.0.0.1` / `localhost`），外部非本机访问一律返回 `HTTP 403`。
+- **仿真沙箱静态安全拦截**：编译执行前自动拦截 `$system`、`$fopen`、`$fwrite`、`$sdf_annotate`、`$readmem*`、`$writemem*`、`DPI-C` 等宿主机交互语句，所有仿真均在独立临时目录限时运行。
 
 ---
 
-## 开发与测试
+## 本地测试
 
 ```bash
-# 运行后端全量测试（66 项）
+# 后端单元测试（66 项）
 PYTHONPATH=backend:backend/tests python -m unittest discover -s backend/tests -p "test_*.py" -v
 
-# 运行前端测试（68 项）与生产构建
+# 前端单元测试（79 项）与生产构建
 npm --prefix frontend test
 npm --prefix frontend run build
 ```
 
 > [!TIP]
-> 在 Windows PowerShell 中运行后端测试，可先执行 `$env:PYTHONPATH = "backend;backend\tests"`。
+> 在 Windows PowerShell 下运行后端测试时，请先执行 `$env:PYTHONPATH = "backend;backend\tests"`。
 
-<details>
-<summary>参与贡献：如何扩展一条自定义静态检查规则</summary>
+---
 
-在 [`backend/static_checker.py`](backend/static_checker.py) 的 `StaticChecker.run()` 中注册并实现规则方法：
+<a id="credits"></a>
 
-```python
-def check_custom_constraint(self):
-    """[Warning] 自定义 Pre-RTL 硬件检查规则示例"""
-    for sig in self.ir.interface_def:
-        if should_flag(sig):
-            self.ctx.warn(
-                f"自定义约束提醒: '{sig.name}'",
-                "详细缺陷说明与硬件工程依据。",
-                related_field=f"interface_def[{sig.name}]",
-                suggestions=["推荐修复方案 A", "推荐修复方案 B"],
-            )
-```
+## 开源与视觉组件致谢
 
-</details>
+NexusRTL 的工程与交互体验得益于以下优秀的开源项目与动效组件库，特此鸣谢并规范署名：
+
+- **[LeiBox](https://leibox.pantoria.cn)** — 可选「液态玻璃」系列 UI 组件、首页长按燃烧转场（原设计参考：`@kshvbgde`）、启动页棱纹折射流动背景（原设计参考：`sasha birukoff`）、手绘涂鸦互动页脚（Doodle Crew Footer）及昼夜光带切换动效。
+- **[Inspira UI](https://inspira-ui.com)** — 首页滚动卡片堆叠（`CardStack`）与 3D 透视翻转卡片（`FlipCard`）交互设计灵感参考。
+- **核心开源技术栈** — [React](https://react.dev/)、[Vite](https://vite.dev/)、[Tailwind CSS](https://tailwindcss.com/)、[Lucide Icons](https://lucide.dev/)、[FastAPI](https://fastapi.tiangolo.com/)、[Pydantic v2](https://docs.pydantic.dev/) 与 [Icarus Verilog](https://steveicarus.github.io/iverilog/)。
+
+> 如上述第三方视觉或动效引用涉及进一步的署名或授权要求，欢迎提交 Issue，我们将第一时间响应处理。
 
 ---
 
@@ -346,12 +386,16 @@ def check_custom_constraint(self):
 
 ## 开源协议
 
-本项目基于 **MIT License** 开源 · Copyright © 2025–2026 **NexusRTL**（[@zowie10](https://github.com/zowie10)）
+本项目基于 **MIT License** 开源。Copyright © 2025–2026 **NexusRTL** ([@zowie10](https://github.com/zowie10))。
 
 <div align="center">
   <br />
-  <img src="frontend/public/LOGO4.png" alt="NexusRTL" width="112" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo-light.png" />
+    <img src="docs/assets/logo-light.png" alt="NexusRTL" width="128" />
+  </picture>
   <br /><br />
-  <p><strong>以结构驯服幻觉，以验证致敬硅片。</strong></p>
-  <sub>更多产品动态与技术分享，欢迎关注微信公众号：<strong>NexusRTL</strong></sub>
+  <p><strong>把不确定留给想象，把确定性交给硬件。</strong></p>
+  <sub>微信公众号：<strong>NexusRTL</strong></sub>
 </div>

@@ -5,6 +5,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import './AIChatPanel.css';
 import ProviderModelPicker from './ProviderModelPicker';
+import AIAvatar from './ui/AIAvatar';
 
 const INITIAL_MESSAGES = [{ id: 'c0', role: 'assistant', content: '你好！我是 NexusRTL AI 助手。我可以帮你解答硬件设计问题、解释 RTL 代码、优化设计思路。请随时提问。' }];
 
@@ -200,7 +201,7 @@ export default function AIChatPanel({ open, onClose, onConfigure, contextQuote =
         {/* 头部 */}
         <div className="ai-chat-header shrink-0">
           <div className="ai-chat-title-group">
-            <span className="ai-chat-logo-badge"><Sparkles className="w-4 h-4" /></span>
+            <AIAvatar size="md" color="blue" blinking thinking={loading} />
             <div className="min-w-0">
               <div className="ai-chat-title">{en ? 'NexusRTL AI Assistant' : 'NexusRTL AI 助手'}</div>
               <div className="ai-chat-subtitle">{effectiveModel || (en ? 'No model' : '未配置模型')}</div>
@@ -230,7 +231,13 @@ export default function AIChatPanel({ open, onClose, onConfigure, contextQuote =
               </div>
             ) : (
               <div key={m.id} className="flex items-start gap-2.5">
-                <span className="ai-chat-avatar"><Sparkles className="w-3.5 h-3.5" /></span>
+                <AIAvatar
+                  size="sm"
+                  color="blue"
+                  blinking={m.id === messages[messages.length - 1]?.id}
+                  thinking={m.id === messages[messages.length - 1]?.id && loading}
+                  className="mt-0.5"
+                />
                 <div className="ai-chat-bubble-assistant">
                   <div className="ai-chat-markdown">
                     <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={markdownComponents}>

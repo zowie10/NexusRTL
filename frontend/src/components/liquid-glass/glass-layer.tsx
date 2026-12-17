@@ -555,7 +555,7 @@ export function GlassLayer({
   }, [pulse])
 
   useEffect(() => {
-    if (disabled || uiSurface === 'solid') return
+    if (disabled || uiSurface !== 'glass') return
     const canvas = canvasRef.current
     const host = canvas?.parentElement
     const ctx = canvas?.getContext('2d')
@@ -1301,7 +1301,7 @@ export function GlassLayer({
     }
   }, [material, backdrop, live, roomX, roomY, fixedWidth, except, trigger, disabled, swell, pull, uiSurface])
 
-  if (uiSurface === 'solid') return null
+  if (uiSurface !== 'glass') return null
 
   return (
     <>

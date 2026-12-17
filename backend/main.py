@@ -2073,24 +2073,10 @@ async def run_simulation(req: GenTBRequest, _auth=DependsOnAuth):
     vcd_content = result.pop('vcd_content', '')
     if vcd_content:
         try:
-            parsed_vcd = _parse_vcd_signals(vcd_content)
-            if parsed_vcd:
-                active_sigs = [
-                    name for name, vals in parsed_vcd.items()
-                    if len(vals) > 1 or any(v[1] in ('x', 'z') for v in vals)
-                ][:10]
-                if active_sigs:
-                    max_t = max((v[0] for n in active_sigs for v in parsed_vcd.get(n, [])), default=0)
-                    result['waveform_data'] = {
-                        'end_time': max_t + 20,
-                        'signals': [
-                            {
-                                'name': n,
-                                'points': [{'t': t, 'v': v} for t, v in parsed_vcd[n][:240]],
-                            }
-                            for n in active_sigs
-                        ],
-                    }
+            dut_port_names = [s.name for s in (req.ir.interface_def or []) if getattr(s, 'name', None)]
+            waveform_data = _build_structured_waveform(vcd_content, preferred_names=dut_port_names)
+            if waveform_data:
+                result['waveform_data'] = waveform_data
         except Exception as exc:
             logger.warning('Structured VCD parsing failed: %s', exc)
         try:
@@ -2104,60 +2090,80 @@ async def run_simulation(req: GenTBRequest, _auth=DependsOnAuth):
 
 import io, base64, re
 
-def _parse_vcd_signals(vcd_text: str):
-    """解析 VCD 文本，提取信号名和波形数据。正确处理多比特向量信号"""
-    signals = {}  # {symbol: {"name": str, "width": int}}
-    data = {}     # {name: [(time, value)]}
+def _parse_vcd_detailed(vcd_text: str):
+    """解析 VCD 文本，按 symbol 精确记录每个信号的位宽、作用域与完整跳变序列（避免同名信号相互覆盖/混写）"""
+    sym_meta = {}   # {symbol: {"name": str, "width": int, "scope": str, "aliases": [...]}}
+    sym_data = {}   # {symbol: [(time, value)]}
     current_time = 0
     scope_stack = []
 
     for line in vcd_text.split('\n'):
         stripped = line.strip()
+        if not stripped:
+            continue
 
-        # 时间变化
+        if stripped.startswith('$scope'):
+            parts = stripped.split()
+            if len(parts) >= 3:
+                scope_stack.append(parts[2])
+            continue
+        if stripped.startswith('$upscope'):
+            if scope_stack:
+                scope_stack.pop()
+            continue
+
         if stripped.startswith('#'):
-            try: current_time = int(stripped[1:])
-            except: pass
+            try:
+                current_time = int(stripped[1:])
+            except ValueError:
+                pass
+            continue
 
-        # 变量声明
-        elif stripped.startswith('$var'):
+        if stripped.startswith('$var'):
             parts = stripped.split()
             if len(parts) >= 5:
-                w = int(parts[2]) if len(parts) >= 3 and parts[2].isdigit() else 1
-                sym = parts[3] if len(parts) >= 4 else ''
-                name = parts[4] if len(parts) >= 5 else sym
-                if sym and name != '$end':
-                    signals[sym] = {"name": name, "width": w}
-                    if name not in data:
-                        data[name] = []
-
-        # 信号值变化
-        elif stripped and not stripped.startswith('$'):
-            # 单比特: 0sym 或 1sym
-            m1 = re.match(r'^([01xXzZ])(\S)$', stripped)
-            if m1:
-                val_char = m1.group(1)
-                sym = m1.group(2)
-                info = signals.get(sym)
-                if info:
-                    v_low = val_char.lower()
-                    if v_low == '1':
-                        val = 1
-                    elif v_low == '0':
-                        val = 0
+                w = int(parts[2]) if parts[2].isdigit() else 1
+                sym = parts[3]
+                raw_name = parts[4]
+                if sym and raw_name != '$end':
+                    # 去掉 VCD 偶尔附带的位宽后缀如 a[3:0]
+                    clean_name = re.sub(r'\[\d+(?::\d+)?\]$', '', raw_name)
+                    scope_path = '.'.join(scope_stack)
+                    if sym not in sym_meta:
+                        sym_meta[sym] = {
+                            "name": clean_name,
+                            "width": w,
+                            "scope": scope_path,
+                            "depth": len(scope_stack),
+                        }
+                        sym_data[sym] = []
                     else:
-                        val = v_low  # 保留 'x' / 'z' 不定态与高阻态，避免掩盖未复位问题
-                    # 只记录真正的单比特信号（宽度=1），忽略多比特信号的最低比特片段
-                    if info["width"] == 1:
-                        data[info["name"]].append((current_time, val))
+                        # 同一 symbol 若在更深层 DUT 中出现，保留更干净的端口名和最大位宽
+                        if w > sym_meta[sym]["width"]:
+                            sym_meta[sym]["width"] = w
+            continue
+
+        if not stripped.startswith('$'):
+            # 单比特: 0sym / 1sym / xsym / zsym（支持多字符 VCD symbol）
+            m1 = re.match(r'^([01xXzZ])(\S+)$', stripped)
+            if m1:
+                val_char, sym = m1.group(1), m1.group(2)
+                info = sym_meta.get(sym)
+                if info and info["width"] == 1:
+                    v_low = val_char.lower()
+                    val = 1 if v_low == '1' else (0 if v_low == '0' else v_low)
+                    seq = sym_data[sym]
+                    if not seq or seq[-1][0] != current_time:
+                        seq.append((current_time, val))
+                    else:
+                        seq[-1] = (current_time, val)
                 continue
 
             # 多比特: bxxxx sym
-            m2 = re.match(r'^b([01xXzZ]+)\s+(\S+)', stripped)
+            m2 = re.match(r'^b([01xXzZ]+)\s+(\S+)$', stripped)
             if m2:
-                bin_str = m2.group(1)
-                sym = m2.group(2)
-                info = signals.get(sym)
+                bin_str, sym = m2.group(1), m2.group(2)
+                info = sym_meta.get(sym)
                 if info:
                     bin_low = bin_str.lower()
                     if 'x' in bin_low:
@@ -2169,10 +2175,89 @@ def _parse_vcd_signals(vcd_text: str):
                             val = int(bin_low, 2)
                         except ValueError:
                             val = 'x'
-                    data[info["name"]].append((current_time, val))
+                    seq = sym_data[sym]
+                    if not seq or seq[-1][0] != current_time:
+                        seq.append((current_time, val))
+                    else:
+                        seq[-1] = (current_time, val)
                 continue
 
-    return data
+    # 按信号名去重：优先选择有跳变且位宽更大（非单比特片段）的 symbol，且优先 DUT 层或顶层端口
+    by_name = {}
+    for sym, meta in sym_meta.items():
+        pts = sym_data.get(sym, [])
+        if not pts:
+            continue
+        name = meta["name"]
+        existing = by_name.get(name)
+        score = (len(pts) > 1, meta["width"], len(pts))
+        if existing is None or score > existing["score"]:
+            by_name[name] = {
+                "name": name,
+                "width": meta["width"],
+                "scope": meta["scope"],
+                "points": pts,
+                "score": score,
+            }
+    return by_name
+
+
+def _build_structured_waveform(vcd_text: str, preferred_names=None, max_signals: int = 10, max_points: int = 800):
+    """构建前端 Logic Analyzer 所需的结构化波形数据（优先展示 DUT 端口，避免截断后半段时序）"""
+    by_name = _parse_vcd_detailed(vcd_text)
+    if not by_name:
+        return None
+
+    preferred_lower = [str(n).lower() for n in (preferred_names or []) if n]
+    preferred_rank = {name: idx for idx, name in enumerate(preferred_lower)}
+
+    candidates = [
+        item for item in by_name.values()
+        if len(item["points"]) > 1 or any(v in ('x', 'z') for _, v in item["points"])
+    ]
+    if not candidates:
+        candidates = list(by_name.values())
+
+    # 优先排 DUT 接口端口，其次按 VCD 声明顺序；过滤掉典型 TB 内部循环临时变量（当端口已足够时）
+    tb_noise = {'i', 'j', 'k', 'idx', 'checks', 'errors', 'err_cnt', 'pass_cnt', 'fail_cnt', 'seed'}
+    dut_sigs = [c for c in candidates if c["name"].lower() in preferred_rank]
+    dut_sigs.sort(key=lambda c: preferred_rank[c["name"].lower()])
+
+    other_sigs = [c for c in candidates if c["name"].lower() not in preferred_rank and c["name"].lower() not in tb_noise]
+    noise_sigs = [c for c in candidates if c["name"].lower() not in preferred_rank and c["name"].lower() in tb_noise]
+
+    selected = (dut_sigs + other_sigs)[:max_signals]
+    if not selected:
+        selected = noise_sigs[:max_signals]
+
+    max_t = max((t for s in selected for t, _ in s["points"]), default=0)
+    end_time = max(max_t + max(10, int(max_t * 0.02)), 20)
+
+    def compress_points(pts):
+        if len(pts) <= max_points:
+            return [{'t': t, 'v': v} for t, v in pts]
+        # 均匀跨全时间段采样，绝不直接 [:240] 截断后半段波形
+        step = (len(pts) - 1) / (max_points - 1)
+        sampled = [pts[int(round(i * step))] for i in range(max_points)]
+        return [{'t': t, 'v': v} for t, v in sampled]
+
+    return {
+        'end_time': end_time,
+        'signals': [
+            {
+                'name': s['name'],
+                'width': s['width'],
+                'points': compress_points(s['points']),
+            }
+            for s in selected
+        ],
+    }
+
+
+def _parse_vcd_signals(vcd_text: str):
+    """兼容旧版调用：返回 {name: [(time, value)]}"""
+    by_name = _parse_vcd_detailed(vcd_text)
+    return {name: item["points"] for name, item in by_name.items()}
 
 
 def _generate_waveform_image(vcd_text: str) -> str:

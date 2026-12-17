@@ -166,4 +166,17 @@ test('step-by-step RESTORE_IR_SNAPSHOT walks back through multiple fixes until e
   state = nexusReducer(state, { type: 'RESTORE_IR_SNAPSHOT' });
   assert.equal(state.moduleName, 'unnamed_module');
   assert.equal(state.irSnapshotBeforeFix, null);
+  assert.equal(state.irRedoStack.length, 2);
+
+  // Redo restores Fix #1 first, then Fix #2
+  state = nexusReducer(state, { type: 'REDO_IR_FIX' });
+  assert.equal(state.moduleName, 'adder8');
+  assert.equal(state.messages.find(m => m.id === 'fix-1').report.undone, false);
+  assert.equal(state.messages.find(m => m.id === 'fix-2').report.undone, true);
+  assert.equal(state.irRedoStack.length, 1);
+
+  state = nexusReducer(state, { type: 'REDO_IR_FIX' });
+  assert.equal(frontendToBackendIR(state).interface_def.find(s => s.name === 'a').signed, true);
+  assert.equal(state.messages.find(m => m.id === 'fix-2').report.undone, false);
+  assert.equal(state.irRedoStack.length, 0);
 });

@@ -30,6 +30,7 @@ import ProviderModelPicker from './ProviderModelPicker';
 import WorkflowMessage from './WorkflowMessage';
 import DiagnosticMatrix from './DiagnosticMatrix';
 import AsciiSharkSchool from './AsciiSharkSchool';
+import { useWorkspacePrefs } from '../lib/workspacePrefs';
 import KineticHeroTitle from './KineticHeroTitle';
 import CopyButton from './CopyButton';
 import { backendToFrontendIR } from '../data/irConverter.js';
@@ -37,6 +38,7 @@ import IRChangeSummary from './IRChangeSummary';
 import LogicAnalyzerWaveform from './LogicAnalyzerWaveform';
 import FSMDetails, { ModuleNameEditor } from './FSMDetails';
 import AIChatPanel from './AIChatPanel';
+import AIAvatar from './ui/AIAvatar';
 import './WorkspacePremium.css';
 import { workspaceCopy, workspaceMessageText, workspaceSaveText, localizeWorkspaceStatus, localizeSessionName } from './workspaceCopy.js';
 import { 
@@ -230,13 +232,14 @@ function IRHelpTooltip({ title, text }) {
 
 export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 'system', onThemeChange, onOpenSettings, storageConfig = null, storageError = '', onReady }) {
   const copy = workspaceCopy(lang);
-  const { state, addMessage, updateMessage, sessionFetch, applyIRFix, beginRepair, endRepair, isRevisionCurrent, sessionId, sessions, sessionReady, sessionError, switchSession, updateSessions, setWorkspaceUI, isSessionVisible: isSessionCurrent, setSaveDestination, submitNL, generateDirectRTL, runStaticCheck, pauseTask, autoFixIR, generateRTL, generateTB, runSim, undoFix, updateInterface, updateTimingFSM, updateControlData, updateConstraint, setNotes, setExceptionLogic, ignoreDefect } = useNexus();
+  const { state, addMessage, updateMessage, sessionFetch, applyIRFix, beginRepair, endRepair, isRevisionCurrent, sessionId, sessions, sessionReady, sessionError, switchSession, updateSessions, setWorkspaceUI, isSessionVisible: isSessionCurrent, setSaveDestination, submitNL, generateDirectRTL, runStaticCheck, pauseTask, autoFixIR, generateRTL, generateTB, runSim, undoFix, redoFix, updateInterface, updateTimingFSM, updateControlData, updateConstraint, setNotes, setExceptionLogic, ignoreDefect } = useNexus();
   const input = state.workspaceUI?.input || '';
   const inputRef = useRef(input);
   inputRef.current = input;
   const generationMode = state.workspaceUI?.generationMode || 'nexus';
   const directRun = state.workspaceUI?.directRun || false;
-  const rtlLanguage = state.workspaceUI?.rtlLanguage || 'verilog';
+  const workspacePrefs = useWorkspacePrefs();
+  const rtlLanguage = state.workspaceUI?.rtlLanguage || workspacePrefs.defaultRtlLang || 'verilog';
   const languagePicker = <GlassSelect id="workspace-rtl-language" label={copy('RTL 语言', 'RTL language')} value={rtlLanguage}
     onChange={value => setWorkspaceUI({ rtlLanguage: value })} disabled={state.isProcessing || state.simRunning} className="text-[12px] !h-8 !px-2.5"
     options={[{ value: 'verilog', label: 'Verilog' }, { value: 'systemverilog', label: 'SystemVerilog' }]} />;
@@ -638,12 +641,12 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
   }, []);
 
   const handleCommitDecisions = useCallback(async decisions => {
-    if (!decisions?.length) return;
+    if (!decisions?.length) return false;
     const solutionMap = Object.fromEntries(decisions.map(({ defect, solution }) => [defect.id, solution]));
     const batchTitle = decisions.length === 1
       ? decisions[0].defect.title
       : copy(`批量决策（${decisions.length} 项）`, `Batch decisions (${decisions.length})`);
-    await applyMatrixFix(decisions.map(d => d.defect), solutionMap, {
+    return await applyMatrixFix(decisions.map(d => d.defect), solutionMap, {
       targetTitle: batchTitle,
     });
   }, [applyMatrixFix, copy]);
@@ -663,7 +666,19 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
     if (taRef2.current) { taRef2.current.style.height = 'auto'; }
     await (isDirect ? generateDirectRTL(txt) : submitNL(txt));
   };
-  const handleKeyDown = e => { if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();handleSend();} };
+  const handleKeyDown = e => {
+    if (workspacePrefs.sendKey === 'ctrl_enter') {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        handleSend();
+      }
+      return;
+    }
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSend();
+    }
+  };
 
   const previewFile = attachedFiles.find(f => f.id === previewFileId) || null;
   const attachmentTray = (attachedFiles.length > 0 || importing || importNotice?.error) ? (
@@ -1324,9 +1339,9 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                   aria-label={t.assistant}
                   aria-expanded={chatOpen}
                   title={copy('打开 AI 助手，对当前 IR 进行智能补全与诊断 (Ctrl+K)', 'Open AI Assistant for global IR completion & diagnostics (Ctrl+K)')}
-                  className={`ws-topbar-ai-btn !h-[30px] !px-3 !text-[12px] !font-medium !gap-1.5 ${chatOpen ? 'is-active' : ''}`}
+                  className={`ws-topbar-ai-btn !h-[30px] !px-2.5 !text-[12px] !font-medium !gap-1.5 ${chatOpen ? 'is-active' : ''}`}
                 >
-                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <AIAvatar size="xs" color="blue" blinking={chatOpen} rimmed={false} />
                   <span>{copy('AI 助手', 'AI Assistant')}</span>
                 </GlassButton>
                 <ThemeToggle
@@ -1351,7 +1366,7 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
             {/* 内容区域 - 居中显示 */}
             <div className="workspace-message-area ws-welcome-stage">
             {!hasSent && <div className="ws-welcome-ambient" aria-hidden="true" />}
-            {!hasSent && <AsciiSharkSchool dark={isDark} />}
+            {!hasSent && workspacePrefs.oceanBg && <AsciiSharkSchool dark={isDark} />}
             <MessageRail lang={lang} messages={hasSent ? state.messages : []} sessionId={sessionId} />
             <div id="workspace-message-scroll" className={`workspace-message-scroll flex-1 min-h-0 overflow-y-auto overflow-x-hidden ${(!hasSent) ? 'workspace-welcome flex items-center justify-center' : ''}`}>
               <div className={`mx-auto ${(!hasSent) ? 'max-w-2xl w-full px-4' : 'max-w-3xl px-4 py-4'}`}>
@@ -1387,6 +1402,7 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                   flushFixSegment();
                   const lastFixAnchorId = [...fixGroupsByAnchorId.keys()].at(-1) || null;
                   const hasActiveUndoableFix = (state.irFixHistory || []).some(e => !e.undone) || Boolean(state.irSnapshotBeforeFix);
+                  const hasRedoableFix = (state.irRedoStack || []).length > 0;
 
                   return state.messages.map((msg,i)=>{const txt = workspaceMessageText(msg, lang);
                   if (msg.operation === 'card-fix' && msg.kind !== 'fix') return null;
@@ -1403,7 +1419,9 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                           isLatestRound={isLatestRound}
                           currentRevision={state.irRevision}
                           onUndo={undoFix}
+                          onRedo={redoFix}
                           canUndo={isLatestRound && hasActiveUndoableFix && !state.rtlCode && !isBusy}
+                          canRedo={isLatestRound && hasRedoableFix && !state.rtlCode && !isBusy}
                           busy={isBusy}
                         />
                       </div>
@@ -1423,7 +1441,7 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                       </span>
                     ) : null;
                     const historical = !current || (msg.id !== timelineLatest && !activeCheck);
-                    const retry = current && !isProcessing && !state.simRunning ? msg.kind === 'tb' ? generateTB : msg.kind === 'rtl' ? (msg.direct ? (!irLocked && msg.id === timelineLatest ? () => generateDirectRTL(state.nlInput || state.messages.find(m => m.role === 'user')?.content || '') : null) : !state.generateLocked ? requestGenerateRTL : null) : msg.kind === 'check' ? runStaticCheck : msg.operation === 'ir' ? (!irLocked && msg.id === timelineLatest ? () => submitNL(msg.requestText) : null) : msg.operation === 'fix' ? autoFixIR : null : null;
+                    const retry = current && !isProcessing && !state.simRunning ? msg.kind === 'sim' ? runSim : msg.kind === 'tb' ? generateTB : msg.kind === 'rtl' ? (msg.direct ? (!irLocked && msg.id === timelineLatest ? () => generateDirectRTL(state.nlInput || state.messages.find(m => m.role === 'user')?.content || '') : null) : !state.generateLocked ? requestGenerateRTL : null) : msg.kind === 'check' ? runStaticCheck : msg.operation === 'ir' ? (!irLocked && msg.id === timelineLatest ? () => submitNL(msg.requestText) : null) : msg.operation === 'fix' ? autoFixIR : null : null;
                     const checkDefects = msg.kind === 'check' && msg.status === 'complete'
                       ? (latestCheck ? (state.defects || []) : (msg.defects || []))
                       : [];
@@ -1474,6 +1492,16 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                           onAnalyzeAdvice={handleAnalyzeAdvice}
                           onAskAssistant={handleAskAssistant}
                           onCommitDecisions={handleCommitDecisions}
+                        />
+                      )}
+                      {msg.kind === 'sim' && (msg.waveformData || msg.waveformUrl || msg.simOutput) && (
+                        <LogicAnalyzerWaveform
+                          waveformData={msg.waveformData}
+                          waveformUrl={msg.waveformUrl}
+                          simOutput={msg.simOutput}
+                          verificationStatus={msg.verificationStatus}
+                          moduleName={state.moduleName}
+                          lang={lang}
                         />
                       )}
                       {msg.code && (
@@ -1568,8 +1596,8 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                   </div>
                   </>
                 )}
-                {/* 仿真波形与日志（Logic Analyzer 风格） */}
-                {(state.waveformData || state.waveformUrl || state.simOutput) && (
+                {/* 兼容旧会话的仿真波形与日志（仅当消息流中无 kind='sim' 时兜底渲染） */}
+                {(state.waveformData || state.waveformUrl || state.simOutput) && !state.messages.some(m => m.kind === 'sim') && (
                   <LogicAnalyzerWaveform
                     waveformData={state.waveformData}
                     waveformUrl={state.waveformUrl}

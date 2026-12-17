@@ -1672,7 +1672,7 @@ export function GlassPopupSurface({ popup: morph }: { popup: GlassPopup }) {
   const shadowRef = useRef<HTMLSpanElement>(null)
   useEffect(() => {
     const content = canvasRef.current?.parentElement
-    if (uiSurface === 'solid') {
+    if (uiSurface !== 'glass') {
       if (content) content.dataset.glassOff = ''
       return () => {
         if (content) delete content.dataset.glassOff
@@ -1681,7 +1681,7 @@ export function GlassPopupSurface({ popup: morph }: { popup: GlassPopup }) {
     if (content) delete content.dataset.glassOff
     return morph.setPanel(canvasRef.current, holdRef.current, shadowRef.current)
   }, [morph, uiSurface])
-  if (uiSurface === 'solid') return <span ref={canvasRef as unknown as React.RefObject<HTMLSpanElement>} aria-hidden style={{ display: 'none' }} />
+  if (uiSurface !== 'glass') return <span ref={canvasRef as unknown as React.RefObject<HTMLSpanElement>} aria-hidden style={{ display: 'none' }} />
   return (
     <>
       <canvas ref={canvasRef} aria-hidden style={canvasStyle} />
@@ -1696,10 +1696,10 @@ export function GlassPopupAnchor({ popup }: { popup: GlassPopup }) {
   const uiSurface = useUiSurface()
   const canvasRef = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
-    if (uiSurface === 'solid') return
+    if (uiSurface !== 'glass') return
     return popup.setTrigger(canvasRef.current)
   }, [popup, uiSurface])
-  if (uiSurface === 'solid') return null
+  if (uiSurface !== 'glass') return null
   return (
     <>
       <GlassStyles />

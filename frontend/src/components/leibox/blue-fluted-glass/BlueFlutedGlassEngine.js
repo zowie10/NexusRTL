@@ -45,10 +45,10 @@ ${logoMarkup}
   const VERTEX = "attribute vec2 position;void main(){gl_Position=vec4(position,0.,1.);}";
   const COLOR_RAMP = isChampagne
     ? `
-  vec3 color=mix(vec3(.976,.968,.945),vec3(.922,.870,.774),smoothstep(.015,.22,density));
-  color=mix(color,vec3(.792,.640,.380),smoothstep(.18,.52,density));
-  color=mix(color,vec3(.535,.405,.215),smoothstep(.45,.78,density));
-  color=mix(color,vec3(.265,.200,.115),smoothstep(.70,.97,density));`
+  vec3 color=mix(vec3(.988,.984,.974),vec3(.962,.938,.886),smoothstep(.02,.28,density));
+  color=mix(color,vec3(.912,.848,.722),smoothstep(.26,.60,density));
+  color=mix(color,vec3(.828,.728,.554),smoothstep(.56,.86,density));
+  color=mix(color,vec3(.732,.618,.438),smoothstep(.80,1.02,density));`
     : `
   vec3 color=mix(vec3(.957),vec3(.66,.80,.89),smoothstep(.015,.20,density));
   color=mix(color,vec3(.10,.48,.73),smoothstep(.16,.49,density));

@@ -5,7 +5,7 @@ import { buildFixHistoryEntry, planLinkedUndo, revertEntriesOnIR } from '../data
 const IR_MUTATIONS = new Set([
   'SET_IR_DATA', 'APPLY_IR_FIX', 'UPDATE_INTERFACE', 'UPDATE_TIMING_FSM',
   'UPDATE_CONTROL_DATA', 'UPDATE_CONSTRAINT', 'SET_NOTES', 'SET_EXCEPTION_LOGIC',
-  'RESTORE_IR_SNAPSHOT', 'UNDO_IR_FIX', 'UNDO_RESOLVE', 'RESET_ALL', 'SET_MODULE_NAME', 'SET_FSM_DETAILS',
+  'RESTORE_IR_SNAPSHOT', 'UNDO_IR_FIX', 'REDO_IR_FIX', 'UNDO_RESOLVE', 'RESET_ALL', 'SET_MODULE_NAME', 'SET_FSM_DETAILS',
 ]);
 
 export function resolveDesignModelConfig(state) {
@@ -60,7 +60,7 @@ export function nexusReducer(state, action) {
   const next = reduceNexusState(state, action);
   const changed = IR_MUTATIONS.has(action.type) || ((action.type === 'SET_AUTH' || (action.type === 'SET_PROVIDERS' && action.payload.isAuthenticated)) && state.isDemoMode);
   if (changed && next !== state) {
-    const preserveUndo = action.type === 'APPLY_IR_FIX' || action.type === 'UNDO_IR_FIX' || action.type === 'RESTORE_IR_SNAPSHOT';
+    const preserveUndo = action.type === 'APPLY_IR_FIX' || action.type === 'UNDO_IR_FIX' || action.type === 'REDO_IR_FIX' || action.type === 'RESTORE_IR_SNAPSHOT';
     return { ...next, irRevision: (state.irRevision || 0) + 1, checkedRevision: null,
       checkStatus: 'unchecked', generateLocked: true, currentStage: Math.min(next.currentStage, 2),
       rtlCode: '', hasGeneratedRTL: false, tbCode: '', simOutput: '', waveformUrl: '', waveformData: null, checkPending: false,
@@ -112,10 +112,11 @@ export const ActionTypes = {
   // 重置
   RESET_ALL: 'RESET_ALL',
 
-  // 撤销
+  // 撤销 / 恢复撤回
   SAVE_IR_SNAPSHOT: 'SAVE_IR_SNAPSHOT',
   RESTORE_IR_SNAPSHOT: 'RESTORE_IR_SNAPSHOT',
   UNDO_IR_FIX: 'UNDO_IR_FIX',
+  REDO_IR_FIX: 'REDO_IR_FIX',
   UNDO_RESOLVE: 'UNDO_RESOLVE',
 
   // 降级弹窗
@@ -229,6 +230,7 @@ function reduceNexusState(state, action) {
         fsmDetails: action.payload.fsmDetails || action.payload.backendIR?.timing_fsm || null,
         lastIRFix: null,
         irFixHistory: [],
+        irRedoStack: [],
         interfaceDefs: action.payload.interfaceDefs,
         timingFSM: action.payload.timingFSM,
         controlDataFlow: action.payload.controlDataFlow || [
@@ -297,6 +299,7 @@ function reduceNexusState(state, action) {
         highlightedCells: diff,
         lastIRFix: fixReport,
         irFixHistory: nextHistory,
+        irRedoStack: [],
         messages: [...(state.messages || []).filter(m => m.id !== action.eventId), { id: action.eventId || `fix-${Date.now()}`, kind: 'fix', role: 'assistant', status: 'complete', revision: nextRevision,
           content: 'IR 修复完成', report: fixReport }],
         irSnapshotBeforeFix: snapshot,
@@ -456,11 +459,33 @@ function reduceNexusState(state, action) {
           ? { ...state.lastIRFix, undone: true }
           : state.lastIRFix;
 
+        const preUndoSnapshot = {
+          backendIR: state.backendIR,
+          moduleName: state.moduleName,
+          fsmDetails: state.fsmDetails,
+          interfaceDefs: state.interfaceDefs,
+          timingFSM: state.timingFSM,
+          controlDataFlow: state.controlDataFlow,
+          constraints: state.constraints,
+          notes: state.notes,
+          exceptionLogic: state.exceptionLogic,
+          defects: state.defects,
+        };
+        const nextRedoStack = [
+          ...(state.irRedoStack || []),
+          {
+            snapshot: preUndoSnapshot,
+            undoneRevisions: plan.revisions,
+            titles: plan.titles,
+          },
+        ].slice(-15);
+
         return {
           ...state,
           ...restoredIRFields,
           defects: restoredDefects,
           irFixHistory: nextHistory,
+          irRedoStack: nextRedoStack,
           lastIRFix: nextLastIRFix,
           messages: nextMessages,
           highlightedCells: {},
@@ -474,12 +499,29 @@ function reduceNexusState(state, action) {
       if (!state.irSnapshotBeforeFix) return state;
       const restoredDefects = state.irSnapshotBeforeFix.defects || state.defects;
       const hasFatal = restoredDefects.some(d => d.type === 'fatal' && !d.ignored && !d.resolved);
+      const legacyRedoEntry = {
+        snapshot: {
+          backendIR: state.backendIR,
+          moduleName: state.moduleName,
+          fsmDetails: state.fsmDetails,
+          interfaceDefs: state.interfaceDefs,
+          timingFSM: state.timingFSM,
+          controlDataFlow: state.controlDataFlow,
+          constraints: state.constraints,
+          notes: state.notes,
+          exceptionLogic: state.exceptionLogic,
+          defects: state.defects,
+        },
+        undoneRevisions: state.lastIRFix?.revision ? [state.lastIRFix.revision] : [],
+        titles: state.lastIRFix?.targetTitle ? [state.lastIRFix.targetTitle] : [],
+      };
       return {
         ...state,
         backendIR: state.irSnapshotBeforeFix.backendIR || null,
         moduleName: state.irSnapshotBeforeFix.moduleName,
         fsmDetails: state.irSnapshotBeforeFix.fsmDetails,
         lastIRFix: state.lastIRFix ? { ...state.lastIRFix, undone: true } : null,
+        irRedoStack: [...(state.irRedoStack || []), legacyRedoEntry].slice(-15),
         messages: (state.messages || []).map(m => m.kind === 'fix' && m.revision === state.lastIRFix?.revision ? { ...m, report: { ...m.report, undone: true } } : m),
         interfaceDefs: state.irSnapshotBeforeFix.interfaceDefs,
         timingFSM: state.irSnapshotBeforeFix.timingFSM,
@@ -492,6 +534,52 @@ function reduceNexusState(state, action) {
         generateLocked: hasFatal,
         irSnapshotBeforeFix: null,
         showUndoBar: false,
+      };
+    }
+
+    case ActionTypes.REDO_IR_FIX: {
+      const stack = state.irRedoStack || [];
+      if (!stack.length) return state;
+      const top = stack[stack.length - 1];
+      const nextRedoStack = stack.slice(0, -1);
+      const redoSet = new Set(top.undoneRevisions || []);
+      const snap = top.snapshot;
+      const nextHistory = (state.irFixHistory || []).map(e =>
+        redoSet.has(e.revision) ? { ...e, undone: false } : e
+      );
+      const nextMessages = (state.messages || []).map(m =>
+        m.kind === 'fix' && redoSet.has(m.revision)
+          ? { ...m, report: { ...m.report, undone: false } }
+          : m
+      );
+      const activeHistory = nextHistory.filter(e => e && !e.undone);
+      const newestActive = activeHistory.at(-1) || null;
+      const nextLastIRFix = state.lastIRFix && redoSet.has(state.lastIRFix.revision)
+        ? { ...state.lastIRFix, undone: false }
+        : state.lastIRFix;
+      const restoredDefects = snap.defects || state.defects;
+      const hasFatal = (restoredDefects || []).some(d => d.type === 'fatal' && !d.ignored && !d.resolved);
+
+      return {
+        ...state,
+        backendIR: snap.backendIR || null,
+        moduleName: snap.moduleName,
+        fsmDetails: snap.fsmDetails,
+        interfaceDefs: snap.interfaceDefs,
+        timingFSM: snap.timingFSM,
+        controlDataFlow: snap.controlDataFlow,
+        constraints: snap.constraints,
+        notes: snap.notes,
+        exceptionLogic: snap.exceptionLogic,
+        defects: restoredDefects,
+        irFixHistory: nextHistory,
+        irRedoStack: nextRedoStack,
+        lastIRFix: nextLastIRFix,
+        messages: nextMessages,
+        highlightedCells: {},
+        generateLocked: hasFatal,
+        irSnapshotBeforeFix: newestActive?.beforeSnapshot || null,
+        showUndoBar: Boolean(newestActive),
       };
     }
 
@@ -555,6 +643,7 @@ function reduceNexusState(state, action) {
         fsmDetails: null,
         lastIRFix: null,
         irFixHistory: [],
+        irRedoStack: [],
         interfaceDefs: [],
         timingFSM: [],
         controlDataFlow: [],

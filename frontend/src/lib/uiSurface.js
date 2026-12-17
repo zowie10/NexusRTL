@@ -3,10 +3,13 @@ import { useSyncExternalStore } from 'react';
 const STORAGE_KEY = 'nexus_ui_surface';
 const listeners = new Set();
 
+const VALID_SURFACES = new Set(['solid', 'glass', 'silicon']);
+
 function readInitialSurface() {
   if (typeof window === 'undefined') return 'solid';
   try {
-    return window.localStorage.getItem(STORAGE_KEY) === 'glass' ? 'glass' : 'solid';
+    const saved = window.localStorage.getItem(STORAGE_KEY);
+    return VALID_SURFACES.has(saved) ? saved : 'solid';
   } catch {
     return 'solid';
   }
@@ -26,7 +29,7 @@ export function getUiSurface() {
 }
 
 export function setUiSurface(next) {
-  const normalized = next === 'glass' ? 'glass' : 'solid';
+  const normalized = VALID_SURFACES.has(next) ? next : 'solid';
   if (normalized === currentSurface) return;
   currentSurface = normalized;
   applySurfaceAttribute(normalized);

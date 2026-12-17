@@ -224,7 +224,8 @@
 }
 .workflow-message:has(.ws-code-card),
 .workflow-message:has(.ws-copy-all-defects-btn),
-.workflow-message:has(.dm-matrix) {
+.workflow-message:has(.dm-matrix),
+.workflow-message[data-event="sim"] {
   width: min(100%, 680px);
   max-width: 100%;
 }

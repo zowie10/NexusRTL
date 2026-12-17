@@ -1,9 +1,10 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Home, Settings, X, SlidersHorizontal, Palette, Cpu, Bell, Volume2, FolderOpen, Check, Sun, Moon, Monitor, MoreHorizontal, Trash2, RotateCcw, MessageSquare, Layers, Sparkles } from 'lucide-react';
+import { Home, Settings, X, SlidersHorizontal, Palette, Cpu, Bell, Volume2, FolderOpen, Check, Sun, Moon, Monitor, MoreHorizontal, Trash2, RotateCcw, MessageSquare, Layers, Sparkles, FileCode2, Activity, Keyboard, ShieldCheck, Download } from 'lucide-react';
 import { SettingsModelsPane } from './AuthModal';
 import GlassSelect from './GlassSelect';
 import { useUiSurface, setUiSurface } from '../lib/uiSurface';
+import { useWorkspacePrefs, updateWorkspacePrefs, resetWorkspacePrefs } from '../lib/workspacePrefs';
 import {
   GlassDropdownMenu,
   GlassDropdownMenuContent,
@@ -308,16 +309,21 @@ export function SettingsModal({ initialTab = 'general', modelsOnly = false, lang
   const id = useId();
   const dialog = useRef(null);
   const [tab, setTab] = useState(modelsOnly ? 'models' : initialTab);
-  const { sessions } = useNexus();
+  const { sessions, setWorkspaceUI } = useNexus();
   const uiSurface = useUiSurface();
+  const prefs = useWorkspacePrefs();
   const deletedCount = sessions.filter(row => row.hidden).length;
   const zh = lang === 'zh';
   const activeTab = modelsOnly ? 'models' : tab;
   const navItems = [
     { id: 'general', label: zh ? '常规' : 'General', Icon: SlidersHorizontal },
     { id: 'appearance', label: zh ? '外观' : 'Appearance', Icon: Palette },
+    { id: 'hardware', label: zh ? '硬件与流程' : 'Hardware & RTL', Icon: FileCode2 },
+    { id: 'simulation', label: zh ? '仿真与波形' : 'Simulation', Icon: Activity },
+    { id: 'shortcuts', label: zh ? '快捷键' : 'Shortcuts', Icon: Keyboard },
     { id: 'notifications', label: zh ? '通知' : 'Notifications', Icon: Bell },
     { id: 'models', label: zh ? '模型与供应商' : 'Models & providers', Icon: Cpu },
+    { id: 'privacy', label: zh ? '数据与隐私' : 'Data & privacy', Icon: ShieldCheck },
     { id: 'trash', label: zh ? '最近删除' : 'Recently deleted', Icon: Trash2, badge: deletedCount },
   ];
   const labels = Object.fromEntries(navItems.map(item => [item.id, item.label]));
@@ -369,8 +375,44 @@ export function SettingsModal({ initialTab = 'general', modelsOnly = false, lang
               </div>
               <GlassSelect plain id={`${id}-language`} label={zh ? '语言' : 'Language'} value={lang} onChange={onLanguage} options={[{ value: 'zh', label: '简体中文' }, { value: 'en', label: 'English' }]} />
             </div>
+            <div className="workspace-settings-section" style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid rgba(148, 163, 184, 0.18)' }}>
+              <div>
+                <label htmlFor={`${id}-send-key`}>{zh ? '快捷键发送' : 'Send shortcut'}</label>
+                <p className="ws-settings-hint">{zh ? '输入长规格描述时可改为 Ctrl+Enter 发送，防止回车误触。' : 'Switch to Ctrl+Enter to avoid accidental sends while writing multi-line specs.'}</p>
+              </div>
+              <GlassSelect
+                plain
+                id={`${id}-send-key`}
+                label={zh ? '发送快捷键' : 'Send shortcut'}
+                value={prefs.sendKey}
+                onChange={val => updateWorkspacePrefs({ sendKey: val })}
+                options={[
+                  { value: 'enter', label: zh ? 'Enter 发送' : 'Enter to send' },
+                  { value: 'ctrl_enter', label: zh ? 'Ctrl+Enter 发送' : 'Ctrl+Enter to send' },
+                ]}
+              />
+            </div>
           </div>
           <StorageSettings zh={zh} {...storage} />
+          <div className="ws-settings-card">
+            <div className="workspace-settings-section">
+              <div>
+                <label>{zh ? '恢复默认偏好' : 'Reset preferences'}</label>
+                <p className="ws-settings-hint">{zh ? '重置界面质感、字号与硬件流程偏好，不会删除项目和 API 密钥。' : 'Reset surface, font size, and workflow preferences without touching projects or API keys.'}</p>
+              </div>
+              <button
+                type="button"
+                className="ws-settings-reset-btn"
+                onClick={() => {
+                  resetWorkspacePrefs();
+                  setUiSurface('solid');
+                }}
+              >
+                <RotateCcw size={13} />
+                <span>{zh ? '恢复默认' : 'Reset'}</span>
+              </button>
+            </div>
+          </div>
         </div>}
         {activeTab === 'appearance' && <div className="ws-settings-pane">
           <h3>{labels.appearance}</h3>
@@ -414,11 +456,12 @@ export function SettingsModal({ initialTab = 'general', modelsOnly = false, lang
           <div className="ws-settings-card">
             <div className="ws-settings-card-head">
               <label>{zh ? '界面质感' : 'Surface style'}</label>
-              <p>{zh ? '默认使用纯色实底的基础工程风格以保证零延迟；可按需切换为液态玻璃质感。' : 'Default solid engineering UI for zero latency, or opt in to Liquid Glass translucency.'}</p>
+              <p>{zh ? '默认使用纯色实底的基础工程风格；也可切换为精密硅晶蚀刻质感或液态玻璃。' : 'Default solid engineering UI, or switch to Precision Silicon or Liquid Glass.'}</p>
             </div>
-            <div className="ws-theme-grid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }} role="radiogroup" aria-label={zh ? '界面质感' : 'Surface style'}>
+            <div className="ws-theme-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }} role="radiogroup" aria-label={zh ? '界面质感' : 'Surface style'}>
               {[
                 { value: 'solid', label: zh ? '基础工程' : 'Pure Solid', desc: zh ? '纯色实底 · 零延迟' : 'Crisp solid · fast', Icon: Layers },
+                { value: 'silicon', label: zh ? '精密硅晶' : 'Precision Silicon', desc: zh ? '晶圆网格 · 蚀刻极简' : 'Wafer grid · lab', Icon: Cpu },
                 { value: 'glass', label: zh ? '液态玻璃' : 'Liquid Glass', desc: zh ? '轻量毛玻璃折射' : 'Translucent glass', Icon: Sparkles },
               ].map(({ value, label, desc, Icon }) => {
                 const active = uiSurface === value;
@@ -438,6 +481,236 @@ export function SettingsModal({ initialTab = 'general', modelsOnly = false, lang
                   </button>
                 );
               })}
+            </div>
+          </div>
+          <div className="ws-settings-card">
+            <div className="workspace-settings-section">
+              <div>
+                <label htmlFor={`${id}-code-size`}>{zh ? '代码与 IR 表格字号' : 'Code & IR font size'}</label>
+                <p className="ws-settings-hint">{zh ? '调节 RTL 代码块、Testbench 与四维 IR 表格的阅读字号。' : 'Adjust font size for RTL code blocks, Testbench, and Hardware IR tables.'}</p>
+              </div>
+              <GlassSelect
+                plain
+                id={`${id}-code-size`}
+                label={zh ? '字号' : 'Font size'}
+                value={prefs.codeFontSize}
+                onChange={val => updateWorkspacePrefs({ codeFontSize: val })}
+                options={[
+                  { value: 'sm', label: zh ? '紧凑 (12px)' : 'Compact (12px)' },
+                  { value: 'md', label: zh ? '标准 (13px)' : 'Standard (13px)' },
+                  { value: 'lg', label: zh ? '舒适 (14.5px)' : 'Comfortable (14.5px)' },
+                ]}
+              />
+            </div>
+            <div className="workspace-settings-section" style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid rgba(148, 163, 184, 0.18)' }}>
+              <div>
+                <label>{zh ? '字符海底世界背景' : 'ASCII Ocean background'}</label>
+                <p className="ws-settings-hint">{zh ? '在空会话欢迎界面展示轻量字符鲨鱼、水母与鱼群生态动画。' : 'Show the lightweight ASCII shark, jellyfish, and fish shoal on empty workspaces.'}</p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={prefs.oceanBg}
+                onClick={() => updateWorkspacePrefs({ oceanBg: !prefs.oceanBg })}
+                className={`ws-toggle-switch ${prefs.oceanBg ? 'is-on' : ''}`}
+              >
+                <span className="ws-toggle-thumb" />
+              </button>
+            </div>
+            <div className="workspace-settings-section" style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid rgba(148, 163, 184, 0.18)' }}>
+              <div>
+                <label>{zh ? '减弱界面动效' : 'Reduce motion'}</label>
+                <p className="ws-settings-hint">{zh ? '关闭多余的过渡动画与微动效，追求极致零延迟交互。' : 'Minimize transitions and micro-animations for instant low-latency feel.'}</p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={prefs.reduceMotion}
+                onClick={() => updateWorkspacePrefs({ reduceMotion: !prefs.reduceMotion })}
+                className={`ws-toggle-switch ${prefs.reduceMotion ? 'is-on' : ''}`}
+              >
+                <span className="ws-toggle-thumb" />
+              </button>
+            </div>
+          </div>
+        </div>}
+        {activeTab === 'hardware' && <div className="ws-settings-pane">
+          <h3>{labels.hardware}</h3>
+          <div className="ws-settings-card">
+            <div className="workspace-settings-section">
+              <div>
+                <label htmlFor={`${id}-rtl-lang`}>{zh ? '默认目标 HDL 语言' : 'Default HDL language'}</label>
+                <p className="ws-settings-hint">{zh ? '新建设计或生成代码时默认选用的硬件描述语言标准。' : 'Default hardware description standard for new designs and RTL emission.'}</p>
+              </div>
+              <GlassSelect
+                plain
+                id={`${id}-rtl-lang`}
+                label={zh ? 'HDL 语言' : 'HDL language'}
+                value={prefs.defaultRtlLang}
+                onChange={val => {
+                  updateWorkspacePrefs({ defaultRtlLang: val });
+                  setWorkspaceUI?.({ rtlLanguage: val });
+                }}
+                options={[
+                  { value: 'systemverilog', label: 'SystemVerilog (SV-2017)' },
+                  { value: 'verilog', label: 'Verilog-2001 (.v)' },
+                ]}
+              />
+            </div>
+            <div className="workspace-settings-section" style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid rgba(148, 163, 184, 0.18)' }}>
+              <div>
+                <label htmlFor={`${id}-flow-mode`}>{zh ? '默认设计工作流' : 'Default workflow mode'}</label>
+                <p className="ws-settings-hint">{zh ? '推荐使用 Nexus 四维 IR 闭环以在写码前拦截位宽与锁存器隐患。' : 'Nexus 4D IR loop intercepts width and latch defects before emitting RTL.'}</p>
+              </div>
+              <GlassSelect
+                plain
+                id={`${id}-flow-mode`}
+                label={zh ? '工作流模式' : 'Workflow mode'}
+                value={prefs.defaultFlowMode}
+                onChange={val => updateWorkspacePrefs({ defaultFlowMode: val })}
+                options={[
+                  { value: 'nexus', label: zh ? 'Nexus 四维 IR 闭环' : 'Nexus 4D IR Flow' },
+                  { value: 'direct', label: zh ? '直出 RTL 对比模式' : 'Direct RTL Mode' },
+                ]}
+              />
+            </div>
+            <div className="workspace-settings-section" style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid rgba(148, 163, 184, 0.18)' }}>
+              <div>
+                <label>{zh ? '生成 IR 后自动展开右侧面板' : 'Auto-open IR panel on generation'}</label>
+                <p className="ws-settings-hint">{zh ? '四维结构化 IR 提取完毕后，自动展开右侧可视化检查与编辑面板。' : 'Automatically reveal the right-hand 4D Hardware IR inspector once extracted.'}</p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={prefs.autoOpenIr}
+                onClick={() => updateWorkspacePrefs({ autoOpenIr: !prefs.autoOpenIr })}
+                className={`ws-toggle-switch ${prefs.autoOpenIr ? 'is-on' : ''}`}
+              >
+                <span className="ws-toggle-thumb" />
+              </button>
+            </div>
+          </div>
+        </div>}
+        {activeTab === 'simulation' && <div className="ws-settings-pane">
+          <h3>{labels.simulation}</h3>
+          <div className="ws-settings-card">
+            <div className="workspace-settings-section">
+              <div>
+                <label htmlFor={`${id}-wave-radix`}>{zh ? '默认波形总线进制' : 'Default waveform radix'}</label>
+                <p className="ws-settings-hint">{zh ? '逻辑分析仪展示多比特信号总线时默认采用的数值格式。' : 'Default numeric radix for multi-bit bus values in the logic analyzer.'}</p>
+              </div>
+              <GlassSelect
+                plain
+                id={`${id}-wave-radix`}
+                label={zh ? '总线进制' : 'Bus radix'}
+                value={prefs.waveformRadix}
+                onChange={val => updateWorkspacePrefs({ waveformRadix: val })}
+                options={[
+                  { value: 'hex', label: zh ? '十六进制 (Hex)' : 'Hexadecimal' },
+                  { value: 'dec', label: zh ? '十进制 (Dec)' : 'Decimal' },
+                  { value: 'bin', label: zh ? '二进制 (Bin)' : 'Binary' },
+                ]}
+              />
+            </div>
+            <div className="workspace-settings-section" style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid rgba(148, 163, 184, 0.18)' }}>
+              <div>
+                <label htmlFor={`${id}-sim-std`}>{zh ? '默认仿真编译标准' : 'Default simulation standard'}</label>
+                <p className="ws-settings-hint">{zh ? '调用 Icarus Verilog / ModelSim 编译 Testbench 时采用的语言标准。' : 'HDL compilation standard passed to Icarus Verilog / ModelSim.'}</p>
+              </div>
+              <GlassSelect
+                plain
+                id={`${id}-sim-std`}
+                label={zh ? '编译标准' : 'Standard'}
+                value={prefs.simStandard}
+                onChange={val => updateWorkspacePrefs({ simStandard: val })}
+                options={[
+                  { value: 'auto', label: zh ? '自动跟随 RTL 语言' : 'Auto match RTL' },
+                  { value: 'sv2012', label: 'SystemVerilog (-g2012)' },
+                  { value: 'v2005', label: 'Verilog-2001/2005 (-g2005)' },
+                ]}
+              />
+            </div>
+            <div className="workspace-settings-section" style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid rgba(148, 163, 184, 0.18)' }}>
+              <div>
+                <label>{zh ? '仿真完成后自动展开波形图' : 'Auto-expand waveform after simulation'}</label>
+                <p className="ws-settings-hint">{zh ? '运行仿真拿到 VCD 采样后自动呈现交互式逻辑分析仪波形。' : 'Automatically display the interactive logic analyzer once VCD samples arrive.'}</p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={prefs.autoExpandWave}
+                onClick={() => updateWorkspacePrefs({ autoExpandWave: !prefs.autoExpandWave })}
+                className={`ws-toggle-switch ${prefs.autoExpandWave ? 'is-on' : ''}`}
+              >
+                <span className="ws-toggle-thumb" />
+              </button>
+            </div>
+          </div>
+        </div>}
+        {activeTab === 'shortcuts' && <div className="ws-settings-pane">
+          <h3>{labels.shortcuts}</h3>
+          <div className="ws-settings-card">
+            <div className="ws-shortcut-list">
+              {[
+                { label: zh ? '发送硬件设计需求' : 'Send design prompt', keys: prefs.sendKey === 'ctrl_enter' ? ['Ctrl', 'Enter'] : ['Enter'] },
+                { label: zh ? '输入框内换行' : 'Insert newline in prompt', keys: prefs.sendKey === 'ctrl_enter' ? ['Enter'] : ['Shift', 'Enter'] },
+                { label: zh ? '批量修复已选静态检查项' : 'Batch fix selected check items', keys: ['Enter'] },
+                { label: zh ? '关闭设置 / 自定义建议浮层' : 'Close modal or popover', keys: ['Esc'] },
+                { label: zh ? '波形图放大 / 缩小' : 'Zoom waveform view', keys: ['+', '-'] },
+              ].map((item) => (
+                <div key={item.label} className="ws-shortcut-row">
+                  <span>{item.label}</span>
+                  <span className="ws-shortcut-keys">
+                    {item.keys.map((k) => <kbd key={k}>{k}</kbd>)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>}
+        {activeTab === 'privacy' && <div className="ws-settings-pane">
+          <h3>{labels.privacy}</h3>
+          <div className="ws-settings-card">
+            <div className="ws-settings-card-head">
+              <label>{zh ? '本地存储与密钥安全' : 'Local-first privacy'}</label>
+              <p>{zh ? 'NexusRTL 采用纯本地优先架构：你的 API Key、设计对话与本地项目均保存在本机，不会上传至任何第三方账号服务器。' : 'NexusRTL is strictly local-first: your API keys, design sessions, and project folders stay on your machine.'}</p>
+            </div>
+            <div className="ws-privacy-stats">
+              <div className="ws-privacy-stat">
+                <span>{zh ? '当前活跃会话' : 'Active sessions'}</span>
+                <strong>{sessions.filter(r => !r.hidden).length}</strong>
+              </div>
+              <div className="ws-privacy-stat">
+                <span>{zh ? '回收站记录' : 'Recently deleted'}</span>
+                <strong>{deletedCount}</strong>
+              </div>
+              <div className="ws-privacy-stat">
+                <span>{zh ? '密钥存储方式' : 'Key storage'}</span>
+                <strong>LocalStorage</strong>
+              </div>
+            </div>
+            <div className="workspace-settings-section" style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid rgba(148, 163, 184, 0.18)' }}>
+              <div>
+                <label>{zh ? '导出偏好配置备份' : 'Export preferences backup'}</label>
+                <p className="ws-settings-hint">{zh ? '导出不含 API Key 的界面与硬件流程偏好 JSON 文件。' : 'Download a key-free JSON backup of your workspace & workflow preferences.'}</p>
+              </div>
+              <button
+                type="button"
+                className="ws-settings-reset-btn"
+                onClick={() => {
+                  const payload = { version: 1, uiSurface, theme, lang, prefs, exportedAt: new Date().toISOString() };
+                  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = 'nexusrtl-preferences.json';
+                  a.click();
+                  setTimeout(() => URL.revokeObjectURL(url), 1000);
+                }}
+              >
+                <Download size={13} />
+                <span>{zh ? '导出 JSON' : 'Export JSON'}</span>
+              </button>
             </div>
           </div>
         </div>}

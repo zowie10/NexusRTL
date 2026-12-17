@@ -1,4 +1,4 @@
-import { Undo2 } from 'lucide-react';
+import { Undo2, Redo2 } from 'lucide-react';
 import WorkflowMessage from './WorkflowMessage';
 import { workspaceCopy } from './workspaceCopy.js';
 
@@ -8,8 +8,10 @@ export default function IRChangeSummary({
   isLatestRound = true,
   currentRevision,
   onUndo,
+  onRedo,
   busy,
   canUndo,
+  canRedo,
   lang = 'zh',
 }) {
   const reports = Array.isArray(roundReports) && roundReports.length > 0
@@ -43,6 +45,7 @@ export default function IRChangeSummary({
   ) : null;
 
   const showUndo = hasActiveFixes && !allVerified && canUndo;
+  const showRedo = !allVerified && canRedo && Boolean(onRedo);
 
   return (
     <section aria-label={copy('AI 修复变更', 'AI repair changes')}>
@@ -53,22 +56,37 @@ export default function IRChangeSummary({
         roundBadge={countBadge}
         text={summary}
       >
-        {hasActiveFixes && !allVerified && (
+        {!allVerified && (hasActiveFixes || showRedo) && (
           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
             <span className="text-[11.5px] text-slate-500 dark:text-slate-400">
-              {copy('点击上方绿色「已 AI 修复」项可查看详情或逐项撤回', 'Click any green "AI Fixed" item above to view diff or undo individually')}
+              {hasActiveFixes
+                ? copy('点击上方绿色「已 AI 修复」项可查看详情或逐项撤回', 'Click any green "AI Fixed" item above to view diff or undo individually')
+                : copy('误点了撤回？可一键恢复刚才撤回的修复', 'Undid by mistake? Restore it in one click')}
             </span>
-            {showUndo && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => onUndo?.(latestActive?.revision)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 hover:text-slate-900 dark:hover:text-white border border-slate-200/80 dark:border-slate-700 transition-colors shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
-              >
-                <Undo2 size={12} />
-                <span>{copy('撤销最近一项', 'Undo latest')}</span>
-              </button>
-            )}
+            <div className="inline-flex items-center gap-1.5 shrink-0">
+              {showRedo && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onRedo?.()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium text-blue-600 dark:text-sky-400 bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 border border-blue-200/80 dark:border-blue-500/30 transition-colors shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <Redo2 size={12} />
+                  <span>{copy('恢复撤回', 'Redo')}</span>
+                </button>
+              )}
+              {showUndo && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onUndo?.(latestActive?.revision)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 hover:text-slate-900 dark:hover:text-white border border-slate-200/80 dark:border-slate-700 transition-colors shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <Undo2 size={12} />
+                  <span>{copy('撤销最近一项', 'Undo latest')}</span>
+                </button>
+              )}
+            </div>
           </div>
         )}
       </WorkflowMessage>

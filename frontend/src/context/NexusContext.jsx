@@ -63,6 +63,7 @@ const initialState = {
   backendIR: null,
   lastIRFix: null,
   irFixHistory: [],
+  irRedoStack: [],
   irRevision: 0,
   checkedRevision: null,
   checkStatus: 'unchecked',
@@ -490,6 +491,13 @@ export function NexusProvider({ children }) {
     dispatch({ type: ActionTypes.RESTORE_IR_SNAPSHOT });
   }, [stateRef, dispatch]);
 
+  // 恢复撤回（Redo）
+  const redoFix = useCallback(() => {
+    const live = stateRef.current;
+    if (!(live?.irRedoStack || []).length) return;
+    dispatch({ type: ActionTypes.REDO_IR_FIX });
+  }, [stateRef, dispatch]);
+
   // 跳转到 IR 编辑器
   const focusDefect = useCallback((defectId) => {
     dispatch({ type: 'SET_ACTIVE_TAB', payload: 'ir' });  // 切到 IR 标签页
@@ -848,12 +856,20 @@ export function NexusProvider({ children }) {
       endRequest();
     },
     runSim: async () => {
-      if (!state.tbCode || !beginDesignRequest()) return;
-      const revision = state.irRevision;
-      const latestMsg = state.messages.filter(message => (message.kind === 'tb' || message.kind === 'rtl') && message.revision === revision && message.status === 'complete' && message.rtlLanguage).at(-1);
-      const rtlLanguage = latestMsg?.rtlLanguage || state.workspaceUI?.rtlLanguage || 'verilog';
+      if (!stateRef.current.tbCode || !beginDesignRequest()) return;
+      const live = stateRef.current;
+      const revision = live.irRevision;
+      const latestMsg = live.messages.filter(message => (message.kind === 'tb' || message.kind === 'rtl') && message.revision === revision && message.status === 'complete' && message.rtlLanguage).at(-1);
+      const rtlLanguage = latestMsg?.rtlLanguage || live.workspaceUI?.rtlLanguage || 'verilog';
+      const langLabel = rtlLanguage === 'systemverilog' ? 'SystemVerilog' : 'Verilog-2001';
       dispatch({ type: 'SET_SIM_RUNNING', payload: true });
-      addMessage('system', `⚡ 正在运行仿真（${rtlLanguage === 'systemverilog' ? 'SystemVerilog' : 'Verilog-2001'}）...`);
+      addMessage('user', `请运行仿真（${langLabel}）`, { uiAction: 'run-sim', rtlLanguage });
+      const eventId = addMessage('assistant', `正在运行仿真（${langLabel}）…`, {
+        kind: 'sim',
+        revision,
+        rtlLanguage,
+        status: 'pending',
+      });
       dispatch({ type: 'SET_SIM_OUTPUT', revision, payload: '' });
       dispatch({ type: 'SET_WAVEFORM', revision, payload: '' });
       dispatch({ type: 'SET_WAVEFORM_DATA', revision, payload: null });
@@ -864,21 +880,39 @@ export function NexusProvider({ children }) {
           body: JSON.stringify({ api_url: stateRef.current.llmApiUrl, api_key: stateRef.current.llmApiKey, model_name: stateRef.current.llmModelName, api_protocol: stateRef.current.llmApiProtocol, ir: backendIR, rtl_code: stateRef.current.rtlCode, tb_code: stateRef.current.tbCode, rtl_language: rtlLanguage }),
         });
         const data = await res.json();
-        dispatch({ type: 'SET_SIM_OUTPUT', revision: stateRef.current.irRevision, payload: data.sim_output || data.error_detail || '' });
-        if (data.waveform) dispatch({ type: 'SET_WAVEFORM', revision: stateRef.current.irRevision, payload: data.waveform });
-        if (data.waveform_data) dispatch({ type: 'SET_WAVEFORM_DATA', revision: stateRef.current.irRevision, payload: data.waveform_data });
+        const curRev = stateRef.current.irRevision;
+        const simOut = data.sim_output || data.error_detail || '';
+        dispatch({ type: 'SET_SIM_OUTPUT', revision: curRev, payload: simOut });
+        if (data.waveform) dispatch({ type: 'SET_WAVEFORM', revision: curRev, payload: data.waveform });
+        if (data.waveform_data) dispatch({ type: 'SET_WAVEFORM_DATA', revision: curRev, payload: data.waveform_data });
         if (data.status === 'success') {
-          addMessage('system', data.verification_status === 'passed'
-            ? '✅ Testbench 自检通过。此结果仅覆盖该 Testbench 的检查项。'
-            : '⚠️ 仿真运行完成，但没有有效的自检通过标记，功能尚未验证。');
+          const isPassed = data.verification_status === 'passed';
+          updateMessage(eventId, revision, {
+            status: 'complete',
+            warning: !isPassed,
+            verificationStatus: data.verification_status || 'unverified',
+            simOutput: simOut,
+            waveformUrl: data.waveform || '',
+            waveformData: data.waveform_data || null,
+            content: isPassed
+              ? 'Testbench 自检通过（覆盖当前 Testbench 检查项）。'
+              : '仿真运行完成，但没有有效的自检通过标记，功能尚未验证。',
+          });
         } else {
-          addMessage('system', '❌ 仿真失败: ' + (data.error_detail || ''));
+          updateMessage(eventId, revision, {
+            status: 'error',
+            verificationStatus: data.verification_status || 'failed',
+            simOutput: simOut,
+            waveformUrl: data.waveform || '',
+            waveformData: data.waveform_data || null,
+            content: '仿真失败: ' + (data.error_detail || ''),
+          });
         }
       } catch (e) {
         if (e?.name === 'AbortError') {
-          addMessage('system', '已暂停仿真运行。');
+          updateMessage(eventId, revision, { status: 'cancelled', content: '已暂停仿真运行。' });
         } else {
-          addMessage('system', '❌ 仿真出错: ' + e.message);
+          updateMessage(eventId, revision, { status: 'error', content: '仿真出错: ' + e.message });
         }
       }
       dispatch({ type: 'SET_SIM_RUNNING', payload: false });
@@ -899,6 +933,7 @@ export function NexusProvider({ children }) {
     },
     autoFixIR,
     undoFix,
+    redoFix,
     undoResolve: (id) => dispatch({ type: ActionTypes.UNDO_RESOLVE, payload: id }),
     focusDefect,
     updateMessage,
