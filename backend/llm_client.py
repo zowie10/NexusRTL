@@ -1,9 +1,51 @@
 """Protocol adapters for the application's text completion interface."""
+import os
 from typing import Any
 from types import SimpleNamespace
 from urllib.parse import urlsplit, urlunsplit
 
 from openai import AsyncOpenAI, AsyncStream, OpenAI, Stream, APIError
+
+SERVER_DEFAULT_SENTINEL = '__SERVER_DEFAULT__'
+
+
+def server_llm_info() -> dict[str, Any]:
+    """Return non-sensitive metadata describing optional server-side LLM defaults.
+
+    Never returns the actual API key.
+    """
+    configured = bool(os.getenv('NEXUSRTL_API_KEY', '').strip())
+    protocol = (os.getenv('NEXUSRTL_API_PROTOCOL', 'chat_completions') or 'chat_completions').strip()
+    if protocol not in ('chat_completions', 'messages', 'responses'):
+        protocol = 'chat_completions'
+    return {
+        'configured': configured,
+        'provider_name': (os.getenv('NEXUSRTL_PROVIDER_NAME', '云端默认模型') or '云端默认模型').strip(),
+        'model_name': (os.getenv('NEXUSRTL_MODEL_NAME', 'deepseek-chat') or 'deepseek-chat').strip(),
+        'api_protocol': protocol,
+    }
+
+
+def resolve_llm_credentials(api_url: str, api_key: str, api_protocol: str = 'chat_completions') -> tuple[str, str, str]:
+    """Resolve effective LLM credentials: explicit BYOK always wins; otherwise fall back to server env."""
+    raw_key = (api_key or '').strip()
+    raw_url = (api_url or '').strip()
+    use_server_default = (not raw_key) or (raw_key == SERVER_DEFAULT_SENTINEL)
+
+    if use_server_default:
+        env_key = os.getenv('NEXUSRTL_API_KEY', '').strip()
+        if not env_key:
+            raise ValueError('未配置 API Key，请在前端「配置 API」中填写或在服务端设置 NEXUSRTL_API_KEY 环境变量。')
+        resolved_key = env_key
+        if not raw_url or raw_url == SERVER_DEFAULT_SENTINEL:
+            resolved_url = (os.getenv('NEXUSRTL_API_URL', 'https://api.deepseek.com/v1') or 'https://api.deepseek.com/v1').strip()
+        else:
+            resolved_url = raw_url
+        env_proto = (os.getenv('NEXUSRTL_API_PROTOCOL', '') or '').strip()
+        resolved_protocol = env_proto if (raw_url == SERVER_DEFAULT_SENTINEL and env_proto in ('chat_completions', 'messages', 'responses')) else api_protocol
+        return resolved_url, resolved_key, resolved_protocol
+
+    return raw_url, raw_key, api_protocol
 
 
 def base_url(api_url):
@@ -126,6 +168,7 @@ class ClientAdapter:
 
 
 def make_client(api_url, api_key, timeout=60.0, api_protocol='chat_completions', *, asynchronous=False):
+    api_url, api_key, api_protocol = resolve_llm_credentials(api_url, api_key, api_protocol)
     if api_protocol not in ('chat_completions', 'messages', 'responses'):
         raise ValueError('Unsupported API protocol')
     headers = {'x-api-key': api_key, 'anthropic-version': '2023-06-01'} if api_protocol == 'messages' else None

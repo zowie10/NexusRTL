@@ -6,6 +6,15 @@ import { generationId, saveBundle } from '../data/sessionStorage';
 import { createSessionRuntimeStore } from './sessionRuntime.js';
 import { consumeRTLStream } from './rtlStream.js';
 import { loadProviders, persistProviders, upsertProvider, selectProvider, deleteProvider } from '../data/providers.js';
+import {
+  fetchServerCapabilities,
+  buildServerDefaultProvider,
+  fetchCloudSessions,
+  syncCloudSessions,
+  deleteCloudSessions,
+  mergeLocalAndCloudSessions,
+  SERVER_DEFAULT_PROVIDER_ID,
+} from '../data/cloudSessions.js';
 import { notifyTaskFinished } from '../data/notifications.js';
 import {
   frontendToBackendIR,
@@ -127,9 +136,21 @@ export function NexusProvider({ children }) {
   const [sessions, setSessions] = useState([]);
   const [sessionReady, setSessionReady] = useState(false);
   const [sessionError, setSessionError] = useState('');
+  const [serverCapabilities, setServerCapabilities] = useState(null);
+  const cloudSyncEnabledRef = useRef(false);
+  const cloudSyncTimerRef = useRef(null);
+  const persistWithCloudSync = useCallback(async (rows, activeId) => {
+    await writeSessions(rows, activeId);
+    if (cloudSyncEnabledRef.current) {
+      if (cloudSyncTimerRef.current) clearTimeout(cloudSyncTimerRef.current);
+      cloudSyncTimerRef.current = setTimeout(() => {
+        syncCloudSessions(initialState.apiUrl, rows, activeId);
+      }, 350);
+    }
+  }, []);
   const [store] = useState(() => createSessionRuntimeStore({
     baseState: initialState, globalConfig: { ...loadProviders(), apiUrl: initialState.apiUrl },
-    persist: writeSessions, saveBundle,
+    persist: persistWithCloudSync, saveBundle,
     onChange: ({ rows, activeId, state: visible }) => {
       setSessions(rows); setSessionId(activeId);
       if (visible) rawDispatch({ type: 'RESTORE_SESSION', payload: visible });
@@ -155,20 +176,53 @@ export function NexusProvider({ children }) {
   useEffect(() => {
     let mounted = true;
     if (!initialization.current) initialization.current = (async () => {
-      const stored = await readSessions();
+      const [stored, caps] = await Promise.all([
+        readSessions(),
+        fetchServerCapabilities(initialState.apiUrl),
+      ]);
       let rows = stored.rows;
+      let preferredActiveId = stored.activeSessionId || null;
+      if (caps?.redisEnabled) {
+        cloudSyncEnabledRef.current = true;
+        const cloud = await fetchCloudSessions(initialState.apiUrl);
+        if (cloud.enabled && cloud.sessions.length) {
+          rows = mergeLocalAndCloudSessions(rows, cloud.sessions);
+          if (!preferredActiveId || !rows.some(r => r.sessionId === preferredActiveId)) {
+            preferredActiveId = cloud.activeSessionId || rows[0]?.sessionId || null;
+          }
+        }
+      }
       if (!rows.length) rows = loadProjectHistory().projects.map(project => newSession({ ...project, directoryHandle: undefined }));
-      const resolved = resolveActiveSession(rows, null);
+      const resolved = resolveActiveSession(rows, preferredActiveId);
       rows = resolved.rows.map(sessionWithUsageName);
       const selected = resolved.selected;
       await writeSessions(rows, selected.sessionId);
-      return { rows, selected };
+      return { rows, selected, caps };
     })();
     (async () => {
       try {
-        const { rows, selected } = await initialization.current;
+        const { rows, selected, caps } = await initialization.current;
 
         if (!mounted) return;
+        if (caps) {
+          setServerCapabilities(caps);
+          if (caps.serverLlm?.configured && !(store.globalConfig.providers || []).length) {
+            const serverProvider = buildServerDefaultProvider(caps.serverLlm);
+            if (serverProvider) {
+              const payload = {
+                providers: [serverProvider],
+                activeProviderId: serverProvider.id,
+                llmApiUrl: serverProvider.apiUrl,
+                llmApiKey: serverProvider.apiKey,
+                llmModelName: serverProvider.selectedModel,
+                llmApiProtocol: serverProvider.apiProtocol,
+                isAuthenticated: true,
+              };
+              store.setGlobalConfig(payload);
+              rawDispatch({ type: 'SET_PROVIDERS', payload });
+            }
+          }
+        }
         store.initialize(rows, selected);
       } catch { if (mounted) setSessionError('无法读取本地会话，当前内容尚未持久保存。请检查浏览器存储权限后重试。'); }
       finally { if (mounted) setSessionReady(true); }
@@ -184,8 +238,15 @@ export function NexusProvider({ children }) {
     try { await store.flush(); return true; } catch { return false; }
   }, [store]);
   const purgeSessions = useCallback(async sessionIds => {
-    try { await store.purgeRows(sessionIds); await store.flush(); return true; } catch { return false; }
-  }, [store]);
+    try {
+      await store.purgeRows(sessionIds);
+      await store.flush();
+      if (cloudSyncEnabledRef.current) {
+        deleteCloudSessions(stateRef.current.apiUrl || initialState.apiUrl, sessionIds);
+      }
+      return true;
+    } catch { return false; }
+  }, [store, stateRef]);
   const beginRequest = useCallback(() => runtime?.begin() || false, [runtime]);
   const endRequest = useCallback(token => runtime?.end(token), [runtime]);
   const isIRAlreadyGenerated = useCallback(s => Boolean((s?.interfaceDefs || []).length > 0 || s?.backendIR || (s?.currentStage || 1) >= 2 || s?.rtlCode), []);
@@ -225,7 +286,11 @@ export function NexusProvider({ children }) {
 
   // ===== 鉴权 Actions =====
   const applyProviders = useCallback(config => {
-    const payload = persistProviders(config);
+    const cleanedProviders = (config.providers || []).filter(p => p.id !== SERVER_DEFAULT_PROVIDER_ID);
+    const cleanedConfig = cleanedProviders.length > 0
+      ? { ...config, providers: cleanedProviders }
+      : config;
+    const payload = persistProviders(cleanedConfig);
     store.setGlobalConfig(payload);
     if (!store.activeId) rawDispatch({ type: 'SET_PROVIDERS', payload });
     return payload;
@@ -947,6 +1012,7 @@ export function NexusProvider({ children }) {
     openSettings: () => dispatch({ type: 'OPEN_SETTINGS' }),
     closeSettings: () => dispatch({ type: 'CLOSE_SETTINGS' }),
     isDemoMode: state.isDemoMode,
+    serverCapabilities,
     // 降级弹窗
     degradeDialog: state.degradeDialog,
     closeDegradeDialog: () => dispatch({ type: ActionTypes.SET_DEGRADE_DIALOG, payload: null }),

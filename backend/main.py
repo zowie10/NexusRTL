@@ -28,7 +28,9 @@ from fastapi.responses import StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from openai import AsyncOpenAI, OpenAI, APIError, APIStatusError, APIConnectionError, APITimeoutError, AuthenticationError
 
-from llm_client import make_client
+import shutil
+from llm_client import make_client, server_llm_info
+from redis_store import create_cloud_session_router, default_redis_store
 
 from models import (
     HardwareIR,
@@ -1220,6 +1222,7 @@ DependsOnAuth = Depends(verify_auth)
 
 from storage import create_storage_router
 app.include_router(create_storage_router(verify_auth, SKIP_AUTH))
+app.include_router(create_cloud_session_router(verify_auth, default_redis_store))
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -1230,7 +1233,15 @@ app.include_router(create_storage_router(verify_auth, SKIP_AUTH))
 
 @app.get("/api/health")
 async def health():
-    return {"status": "ok", "service": "NexusRTL", "version": "0.1.0"}
+    redis_status = default_redis_store.health()
+    return {
+        "status": "ok" if redis_status.get("status") != "error" else "degraded",
+        "service": "NexusRTL",
+        "version": "2.6.0",
+        "redis": redis_status,
+        "iverilog": {"available": bool(shutil.which("iverilog"))},
+        "server_llm": server_llm_info(),
+    }
 
 
 def _is_complex_design(user_message: str) -> bool:
