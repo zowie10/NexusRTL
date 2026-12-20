@@ -1,3 +1,4 @@
+import { safeUuid } from './uuid.js';
 const DB_NAME = 'nexus_design_sessions_v1';
 export const SNAPSHOT_FIELDS = ['currentStage', 'nlInput', 'messages', 'interfaceDefs', 'backendIR', 'moduleName', 'fsmDetails', 'lastIRFix', 'irFixHistory', 'irRedoStack', 'irRevision', 'checkedRevision', 'checkStatus', 'checkEventId', 'timingFSM', 'controlDataFlow', 'constraints', 'notes', 'exceptionLogic', 'defects', 'rtlCode', 'hasGeneratedRTL', 'tbCode', 'simOutput', 'waveformUrl', 'waveformData', 'chatInput', 'irSnapshotBeforeFix', 'showUndoBar', 'highlightedCells', 'activeTab', 'pendingPhase2', 'workspaceUI'];
 function jsonData(value) {
@@ -53,7 +54,7 @@ export function deleteSessions(sessionIds) {
   return sessionTransaction(sessions => { for (const id of ids) sessions.delete(id); });
 }
 export function newSession(project = null) {
-  const sessionId = crypto.randomUUID();
+  const sessionId = safeUuid();
   return { sessionId, project, name: project?.name || `临时 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })} · ${sessionId.slice(0, 4)}`, path: project?.path || `temporary/${sessionId}`, updated: '刚刚', lastUsedAt: Date.now(), snapshot: null };
 }
 export function sessionUsedAt(row) {

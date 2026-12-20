@@ -1,3 +1,4 @@
+import { safeUuid } from './uuid.js';
 export async function createLocalProject(parent, name) {
   if (!parent) throw new Error('请先点击浏览，选择项目保存文件夹。');
   if (!/^[a-zA-Z0-9_-]+$/.test(name) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(name)) {
@@ -10,7 +11,7 @@ export async function createLocalProject(parent, name) {
     if (error.name !== 'NotFoundError') throw error;
   }
   const directory = await parent.getDirectoryHandle(name, { create: true });
-  const projectId = crypto.randomUUID();
+  const projectId = safeUuid();
   try {
     for (const child of ['src', 'ir', 'tb']) await directory.getDirectoryHandle(child, { create: true });
     const file = await directory.getFileHandle('nexusrtl.project.json', { create: true });

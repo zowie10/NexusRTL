@@ -1,3 +1,4 @@
+import { safeUuid } from './uuid.js';
 export const PROVIDER_STORAGE_KEY = 'nexus_providers_v1';
 const LEGACY_KEYS = ['llm_api_url', 'llm_api_key', 'llm_model_name', 'llm_api_protocol'];
 export const PROVIDER_PRESETS = [
@@ -10,7 +11,7 @@ export const PROVIDER_PRESETS = [
 export function normalizeProvider(profile) {
   const models = [...new Set((profile.models || []).filter(model => typeof model === 'string').map(model => model.trim()).filter(Boolean))];
   const selectedModel = models.includes(profile.selectedModel) ? profile.selectedModel : models[0] || '';
-  return { id: profile.id || crypto.randomUUID(), name: String(profile.name || '').trim(), apiUrl: String(profile.apiUrl || '').trim().replace(/\/+$/, ''), apiKey: String(profile.apiKey || '').trim(), apiProtocol: ['messages', 'responses'].includes(profile.apiProtocol) ? profile.apiProtocol : 'chat_completions', models, selectedModel };
+  return { id: profile.id || safeUuid(), name: String(profile.name || '').trim(), apiUrl: String(profile.apiUrl || '').trim().replace(/\/+$/, ''), apiKey: String(profile.apiKey || '').trim(), apiProtocol: ['messages', 'responses'].includes(profile.apiProtocol) ? profile.apiProtocol : 'chat_completions', models, selectedModel };
 }
 export function providerConfig({ providers = [], activeProviderId = null }) {
   const active = providers.find(provider => provider.id === activeProviderId);

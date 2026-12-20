@@ -1,5 +1,6 @@
+import { safeUuid } from './uuid.js';
 export function generationId() {
-  return `${new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14)}-${crypto.randomUUID()}`;
+  return `${new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14)}-${safeUuid()}`;
 }
 
 export function safeModuleName(name) {
