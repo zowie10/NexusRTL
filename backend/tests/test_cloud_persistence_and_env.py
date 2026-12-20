@@ -185,8 +185,20 @@ class CloudPersistenceAndEnvTests(unittest.TestCase):
                 self.assertEqual(gdata["sessions"][0]["name"], "4位计数器")
 
                 del_resp = client.delete("/api/cloud-sessions/demo-1")
-                self.assertEqual(del_resp.status_code, 200)
+                self.assertEqual(del_resp.status_code == 200, True)
                 self.assertEqual(del_resp.json(), {"enabled": True, "deleted": True})
+
+    def test_preferred_simulator_selection(self):
+        import simulation
+
+        with patch("simulation.shutil.which", side_effect=lambda cmd: None):
+            res_iv = simulation.run_simulation_process("module a; endmodule", "module tb; endmodule", preferred_simulator="iverilog")
+            self.assertEqual(res_iv["status"], "error")
+            self.assertIn("iverilog", res_iv["error_detail"])
+
+            res_q = simulation.run_simulation_process("module a; endmodule", "module tb; endmodule", preferred_simulator="questa")
+            self.assertEqual(res_q["status"], "error")
+            self.assertIn("Questa/ModelSim", res_q["error_detail"])
 
 
 if __name__ == "__main__":

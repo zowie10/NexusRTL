@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Home, Settings, X, SlidersHorizontal, Palette, Cpu, Bell, Volume2, FolderOpen, Check, Sun, Moon, Monitor, MoreHorizontal, Trash2, RotateCcw, MessageSquare, Layers, Sparkles, FileCode2, Activity, Keyboard, ShieldCheck, Download } from 'lucide-react';
 import { SettingsModelsPane } from './AuthModal';
@@ -309,12 +309,24 @@ export function SettingsModal({ initialTab = 'general', modelsOnly = false, lang
   const id = useId();
   const dialog = useRef(null);
   const [tab, setTab] = useState(modelsOnly ? 'models' : initialTab);
-  const { sessions, setWorkspaceUI } = useNexus();
+  const { state, sessions, setWorkspaceUI } = useNexus();
   const uiSurface = useUiSurface();
   const prefs = useWorkspacePrefs();
+  const [simInfo, setSimInfo] = useState(null);
   const deletedCount = sessions.filter(row => row.hidden).length;
   const zh = lang === 'zh';
   const activeTab = modelsOnly ? 'models' : tab;
+
+  useEffect(() => {
+    if (activeTab !== 'simulation') return undefined;
+    let cancelled = false;
+    const base = String(state?.apiUrl || '/api').replace(/\/+$/, '');
+    fetch(`${base}/sim-check`)
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => { if (!cancelled && data?.simulators) setSimInfo(data.simulators); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [activeTab, state?.apiUrl]);
   const navItems = [
     { id: 'general', label: zh ? '常规' : 'General', Icon: SlidersHorizontal },
     { id: 'appearance', label: zh ? '外观' : 'Appearance', Icon: Palette },
@@ -344,6 +356,17 @@ export function SettingsModal({ initialTab = 'general', modelsOnly = false, lang
       document.body.style.overflow = previousOverflow;
     };
   }, []);
+
+  useEffect(() => {
+    const onKeyDown = event => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   return createPortal(<dialog ref={dialog} tabIndex={-1} className={`model-config workspace-settings-modal ${modelsOnly ? 'is-models-only' : ''}`} aria-labelledby={`${id}-title`}
     onCancel={event => { event.preventDefault(); onClose(); }}
@@ -596,6 +619,30 @@ export function SettingsModal({ initialTab = 'general', modelsOnly = false, lang
           <div className="ws-settings-card">
             <div className="workspace-settings-section">
               <div>
+                <label htmlFor={`${id}-sim-engine`}>{zh ? '首选仿真器引擎' : 'Preferred simulator'}</label>
+                <p className="ws-settings-hint">{zh ? '云端默认使用服务器端 Icarus Verilog (iverilog)；本地运行若安装了 Questa/ModelSim 也可自动调用或手动切换。' : 'Uses server-side Icarus Verilog by default; switches to Questa/ModelSim when available locally.'}</p>
+              </div>
+              <GlassSelect
+                plain
+                id={`${id}-sim-engine`}
+                label={zh ? '仿真器引擎' : 'Simulator'}
+                value={prefs.preferredSimulator}
+                onChange={val => updateWorkspacePrefs({ preferredSimulator: val })}
+                options={[
+                  { value: 'auto', label: zh ? '自动（优先 iverilog）' : 'Auto (iverilog first)' },
+                  {
+                    value: 'iverilog',
+                    label: `Icarus Verilog${simInfo ? (simInfo.iverilog?.available ? (zh ? ' · 已就绪' : ' · Ready') : (zh ? ' · 未安装' : ' · Missing')) : ''}`,
+                  },
+                  {
+                    value: 'questa',
+                    label: `Questa / ModelSim${simInfo ? (simInfo.questa?.available ? (zh ? ' · 已就绪' : ' · Ready') : (zh ? ' · 未安装' : ' · Missing')) : ''}`,
+                  },
+                ]}
+              />
+            </div>
+            <div className="workspace-settings-section" style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid rgba(148, 163, 184, 0.18)' }}>
+              <div>
                 <label htmlFor={`${id}-wave-radix`}>{zh ? '默认波形总线进制' : 'Default waveform radix'}</label>
                 <p className="ws-settings-hint">{zh ? '逻辑分析仪展示多比特信号总线时默认采用的数值格式。' : 'Default numeric radix for multi-bit bus values in the logic analyzer.'}</p>
               </div>
@@ -728,7 +775,10 @@ export default function WorkspaceSettings({ expanded = false, onHome, lang, onOp
   return (
     <GlassDropdownMenu from="bottom">
       <GlassDropdownMenuTrigger
-        className={expanded ? '!w-full !h-10 !justify-between !px-3.5 !rounded-2xl' : '!w-10 !h-10 !p-0 !rounded-full !justify-center'}
+        className={expanded ? '!w-full !h-10 !justify-between !px-3.5 !rounded-2xl' : '!w-10 !h-10 !p-0 !gap-0 !rounded-full !justify-center'}
+        style={expanded
+          ? { width: '100%', height: 40, padding: '0 14px', justifyContent: 'space-between' }
+          : { width: 40, height: 40, padding: 0, gap: 0, justifyContent: 'center' }}
         aria-label={zh ? '工作区菜单' : 'Workspace menu'}
         title={expanded ? undefined : (zh ? '设置' : 'Settings')}
       >

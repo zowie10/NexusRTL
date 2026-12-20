@@ -620,7 +620,7 @@ def _parse_ir_json(raw_json: str) -> HardwareIR:
     """将 LLM 返回的 JSON 字符串解析为 HardwareIR，失败抛出 ValueError"""
 
     if not raw_json or not raw_json.strip():
-        raise ValueError("LLM 返回了空内容。可能是模型不支持 JSON 模式，请尝试更换模型（如 deepseek-chat）或检查 API Key 是否有效。")
+        raise ValueError("LLM 返回了空内容。可能是模型不支持 JSON 模式，请尝试更换模型（如 deepseek-flash）或检查 API Key 是否有效。")
 
     # 预处理：移除 markdown 代码块标记
     cleaned = raw_json.strip()
@@ -1440,7 +1440,7 @@ class NL2IRSplitRequest(PydanticBaseModel):
     api_url: str
     api_key: str
     api_protocol: Literal["chat_completions", "messages", "responses"] = "chat_completions"
-    model_name: str = "deepseek-chat"
+    model_name: str = "deepseek-flash"
     message: str
     interface_def: list = PydanticField(default_factory=list)
     constraints: dict = PydanticField(default_factory=dict)
@@ -1571,7 +1571,7 @@ class NL2IRPhase2Request(PydanticBaseModel):
     api_url: str
     api_key: str
     api_protocol: Literal["chat_completions", "messages", "responses"] = "chat_completions"
-    model_name: str = "deepseek-chat"
+    model_name: str = "deepseek-flash"
     message: str
     interface_def: list = PydanticField(default_factory=list)
     constraints: dict = PydanticField(default_factory=dict)
@@ -1865,7 +1865,7 @@ async def analyze_fix(req: AnalyzeFixRequest, _auth=DependsOnAuth):
 class LLMConnectionRequest(PydanticBaseModel):
     api_url: str
     api_key: str
-    model_name: str = "deepseek-chat"
+    model_name: str = "deepseek-flash"
     api_protocol: Literal["chat_completions", "messages", "responses"] = "chat_completions"
 
 
@@ -1949,7 +1949,7 @@ class ChatRequest(PydanticBaseModel):
     api_url: str
     api_key: str
     api_protocol: Literal["chat_completions", "messages", "responses"] = "chat_completions"
-    model_name: str = "deepseek-chat"
+    model_name: str = "deepseek-flash"
     messages: list[dict]
 
 @app.post("/api/chat")
@@ -1987,11 +1987,88 @@ class GenTBRequest(PydanticBaseModel):
     api_url: str
     api_key: str
     api_protocol: Literal["chat_completions", "messages", "responses"] = "chat_completions"
-    model_name: str = "deepseek-chat"
+    model_name: str = "deepseek-flash"
     ir: HardwareIR
     rtl_code: str
     tb_code: str = ""
     rtl_language: Literal["verilog", "systemverilog"] = "systemverilog"
+    preferred_simulator: Literal["auto", "iverilog", "questa"] = "auto"
+
+
+class RepairSimRequest(GenTBRequest):
+    sim_output: str = ""
+    verification_status: str = ""
+
+
+@app.post("/api/repair-sim")
+async def repair_sim(req: RepairSimRequest, _auth=DependsOnAuth):
+    """根据仿真编译报错、断言失败或缺失 NEXUSRTL_PASS 自检标记，自动闭环修复 RTL / Testbench"""
+    import asyncio
+    from simulation import lint_rtl_code
+    if not (req.rtl_code or "").strip() and not (req.tb_code or "").strip():
+        return {"status": "error", "error_detail": "缺少待修复的 RTL 或 Testbench 代码。"}
+    try:
+        client = _make_client(req.api_url, req.api_key, api_protocol=req.api_protocol)
+        lang_hint = (
+            "当前目标标准为标准 Verilog-2001/2005（严禁使用 logic/always_ff/always_comb/$fatal 等 SystemVerilog 语法；失败时打印 NEXUSRTL_FAIL 后调用 $finish）。"
+            if req.rtl_language == "verilog"
+            else "当前目标标准为 SystemVerilog-2012。"
+        )
+        sys_prompt = (
+            "你是一位资深芯片前端与验证自愈专家。请以 HardwareIR 为唯一规格真值，分析仿真报错或自检未通过原因，精准修复 RTL 和/或 Testbench。\n"
+            f"- {lang_hint}\n"
+            "- 严禁使用 $system、$fopen、$fwrite、$readmemh 等危险系统任务。\n"
+            "- Testbench 必须包含 `$dumpfile(\"dump.vcd\"); $dumpvars(0, <tb_top>);`，按 IR 独立计算期望值校验，失败打印 `NEXUSRTL_FAIL` 并结束，全部自检通过后单独打印一行 `NEXUSRTL_PASS` 并 `$finish;`。\n"
+            "- 严格按以下标记格式输出（不要遗漏标记，若某一侧无需改动也请完整原样输出）：\n"
+            "<<<SUMMARY>>>\n一句话中文说明定位到的根因与修复动作\n<<<RTL>>>\n```verilog\n完整修复后的 RTL 代码\n```\n<<<TB>>>\n```verilog\n完整修复后的 Testbench 代码\n```"
+        )
+        user_prompt = (
+            f"## 仿真状态\n{req.verification_status or 'failed'}\n\n"
+            f"## 仿真/编译报错日志\n```\n{(req.sim_output or '')[-4000:]}\n```\n\n"
+            f"## HardwareIR 真值规格\n```json\n{req.ir.model_dump_json(indent=2, exclude_none=True)}\n```\n\n"
+            f"## 当前 RTL\n```verilog\n{req.rtl_code}\n```\n\n"
+            f"## 当前 Testbench\n```verilog\n{req.tb_code}\n```"
+        )
+        response = await asyncio.to_thread(
+            lambda: client.chat.completions.create(
+                model=req.model_name,
+                messages=[
+                    {"role": "system", "content": sys_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                temperature=0.1,
+                max_tokens=8192,
+            )
+        )
+        raw = (response.choices[0].message.content or "").strip() if response and response.choices else ""
+        m_sum = re.search(r"<<<SUMMARY>>>\s*(.*?)\s*<<<RTL>>>", raw, flags=re.DOTALL)
+        m_rtl = re.search(r"<<<RTL>>>\s*(.*?)\s*<<<TB>>>", raw, flags=re.DOTALL)
+        m_tb = re.search(r"<<<TB>>>\s*(.*)$", raw, flags=re.DOTALL)
+
+        summary = (m_sum.group(1).strip().splitlines()[0] if m_sum and m_sum.group(1).strip() else "已根据仿真日志闭环修复代码。")
+        new_rtl = _extract_verilog(m_rtl.group(1)) if m_rtl else ""
+        new_tb = _extract_verilog(m_tb.group(1)) if m_tb else ""
+
+        if not new_rtl or "module" not in new_rtl:
+            new_rtl = req.rtl_code
+        if not new_tb or "module" not in new_tb:
+            new_tb = req.tb_code
+
+        expected_ports = [s.name for s in (req.ir.interface_def or []) if getattr(s, "name", None)]
+        rtl_lint = await asyncio.to_thread(lint_rtl_code, new_rtl, req.rtl_language, expected_ports)
+
+        return {
+            "status": "success",
+            "summary": summary,
+            "rtl_code": new_rtl,
+            "tb_code": new_tb,
+            "rtl_changed": new_rtl.strip() != (req.rtl_code or "").strip(),
+            "tb_changed": new_tb.strip() != (req.tb_code or "").strip(),
+            "rtl_lint": rtl_lint,
+        }
+    except Exception as exc:
+        logger.warning("repair-sim failed: %s", exc)
+        return {"status": "error", "error_detail": str(exc)}
 
 @app.post("/api/generate-tb")
 async def generate_tb(req: GenTBRequest, _auth=DependsOnAuth):
@@ -2079,7 +2156,11 @@ async def run_simulation(req: GenTBRequest, _auth=DependsOnAuth):
     import asyncio
     from simulation import run_simulation_process
     result = await asyncio.to_thread(
-        run_simulation_process, req.rtl_code, req.tb_code, rtl_language=req.rtl_language
+        run_simulation_process,
+        req.rtl_code,
+        req.tb_code,
+        rtl_language=req.rtl_language,
+        preferred_simulator=req.preferred_simulator,
     )
     vcd_content = result.pop('vcd_content', '')
     if vcd_content:
@@ -2102,11 +2183,11 @@ async def run_simulation(req: GenTBRequest, _auth=DependsOnAuth):
 import io, base64, re
 
 def _parse_vcd_detailed(vcd_text: str):
-    """解析 VCD 文本，按 symbol 精确记录每个信号的位宽、作用域与完整跳变序列（避免同名信号相互覆盖/混写）"""
-    sym_meta = {}   # {symbol: {"name": str, "width": int, "scope": str, "aliases": [...]}}
+    """解析 VCD 文本，按 symbol 精确记录每个信号的位宽、模块作用域与跳变序列，并自动重组 Questa/ModelSim 按位拆散的 wire 总线"""
+    sym_meta = {}   # {symbol: {"name": str, "width": int, "scope": str, "module_depth": int, "bit_index": int|None}}
     sym_data = {}   # {symbol: [(time, value)]}
     current_time = 0
-    scope_stack = []
+    scope_stack = []  # [(scope_type, scope_name)]
 
     for line in vcd_text.split('\n'):
         stripped = line.strip()
@@ -2116,7 +2197,7 @@ def _parse_vcd_detailed(vcd_text: str):
         if stripped.startswith('$scope'):
             parts = stripped.split()
             if len(parts) >= 3:
-                scope_stack.append(parts[2])
+                scope_stack.append((parts[1].lower(), parts[2]))
             continue
         if stripped.startswith('$upscope'):
             if scope_stack:
@@ -2135,23 +2216,40 @@ def _parse_vcd_detailed(vcd_text: str):
             if len(parts) >= 5:
                 w = int(parts[2]) if parts[2].isdigit() else 1
                 sym = parts[3]
-                raw_name = parts[4]
-                if sym and raw_name != '$end':
-                    # 去掉 VCD 偶尔附带的位宽后缀如 a[3:0]
-                    clean_name = re.sub(r'\[\d+(?::\d+)?\]$', '', raw_name)
-                    scope_path = '.'.join(scope_stack)
+                ref_tokens = parts[4:-1] if parts[-1] == '$end' else parts[4:]
+                full_ref = ' '.join(ref_tokens).strip()
+                if sym and full_ref and full_ref != '$end':
+                    bit_index = None
+                    if w == 1:
+                        m_bit = re.match(r'^([^\[\s]+)\s*\[(\d+)\]$', full_ref)
+                        if m_bit:
+                            clean_name = m_bit.group(1)
+                            bit_index = int(m_bit.group(2))
+                        else:
+                            clean_name = re.sub(r'\s*\[\d+(?::\d+)?\]$', '', full_ref).split()[0]
+                    else:
+                        clean_name = re.sub(r'\s*\[\d+(?::\d+)?\]$', '', full_ref).split()[0]
+
+                    scope_path = '.'.join(name for _, name in scope_stack)
+                    is_pure_module = all(stype == 'module' for stype, _ in scope_stack)
+                    mod_depth = len(scope_stack) if is_pure_module else 0
+
                     if sym not in sym_meta:
                         sym_meta[sym] = {
                             "name": clean_name,
                             "width": w,
                             "scope": scope_path,
                             "depth": len(scope_stack),
+                            "max_depth": mod_depth,
+                            "bit_index": bit_index,
                         }
                         sym_data[sym] = []
                     else:
-                        # 同一 symbol 若在更深层 DUT 中出现，保留更干净的端口名和最大位宽
                         if w > sym_meta[sym]["width"]:
                             sym_meta[sym]["width"] = w
+                            sym_meta[sym]["bit_index"] = None
+                        if mod_depth > sym_meta[sym]["max_depth"]:
+                            sym_meta[sym]["max_depth"] = mod_depth
             continue
 
         if not stripped.startswith('$'):
@@ -2193,20 +2291,91 @@ def _parse_vcd_detailed(vcd_text: str):
                         seq[-1] = (current_time, val)
                 continue
 
-    # 按信号名去重：优先选择有跳变且位宽更大（非单比特片段）的 symbol，且优先 DUT 层或顶层端口
-    by_name = {}
+    # 自动重组 Questa/ModelSim 按位拆散的多比特 wire 向量（如 sum [3], sum [2], sum [1], sum [0]）
+    bit_groups = {}  # {(scope, name): {bit_idx: (sym, meta)}}
     for sym, meta in sym_meta.items():
+        b_idx = meta.get("bit_index")
+        if b_idx is not None and sym_data.get(sym):
+            key = (meta["scope"], meta["name"])
+            if key not in bit_groups:
+                bit_groups[key] = {}
+            if b_idx not in bit_groups[key]:
+                bit_groups[key][b_idx] = (sym, meta)
+
+    merged_syms = set()
+    synthetic_buses = []
+    for (scope, name), bits_map in bit_groups.items():
+        if len(bits_map) < 2:
+            continue
+        indices = sorted(bits_map.keys())
+        min_idx, max_idx = indices[0], indices[-1]
+        width = max_idx - min_idx + 1
+        max_mod_depth = max(m.get("max_depth", 0) for _, m in bits_map.values())
+
+        # 收集所有位的变化时刻并按时间合并成整型/不定态序列
+        all_times = sorted({t for b_sym, _ in bits_map.values() for t, _ in sym_data.get(b_sym, [])})
+        cursors = {idx: 0 for idx in indices}
+        cur_vals = {idx: 'x' for idx in indices}
+        bus_pts = []
+        for t in all_times:
+            for idx in indices:
+                b_sym = bits_map[idx][0]
+                seq = sym_data[b_sym]
+                c = cursors[idx]
+                while c < len(seq) and seq[c][0] <= t:
+                    cur_vals[idx] = seq[c][1]
+                    c += 1
+                cursors[idx] = c
+            vals_now = [cur_vals[idx] for idx in indices]
+            if any(v == 'x' for v in vals_now):
+                bus_val = 'x'
+            elif any(v == 'z' for v in vals_now):
+                bus_val = 'z'
+            else:
+                acc = 0
+                for idx in indices:
+                    if cur_vals[idx] == 1:
+                        acc |= (1 << (idx - min_idx))
+                bus_val = acc
+            if not bus_pts or bus_pts[-1][1] != bus_val or len(bus_pts) == 1:
+                bus_pts.append((t, bus_val))
+
+        if bus_pts:
+            for b_sym, _ in bits_map.values():
+                merged_syms.add(b_sym)
+            synthetic_buses.append({
+                "name": name,
+                "width": width,
+                "scope": scope,
+                "max_depth": max_mod_depth,
+                "points": bus_pts,
+            })
+
+    # 按信号名去重：优先选择有跳变且位宽更大（非单比特片段）的 symbol，且优先纯 module DUT 层
+    by_name = {}
+    for bus in synthetic_buses:
+        pts = bus["points"]
+        name = bus["name"]
+        existing = by_name.get(name)
+        score = (len(pts) > 1, bus["width"], bus["max_depth"] >= 2, len(pts))
+        if existing is None or score > existing["score"]:
+            by_name[name] = {**bus, "score": score}
+
+    for sym, meta in sym_meta.items():
+        if sym in merged_syms:
+            continue
         pts = sym_data.get(sym, [])
         if not pts:
             continue
         name = meta["name"]
         existing = by_name.get(name)
-        score = (len(pts) > 1, meta["width"], len(pts))
+        score = (len(pts) > 1, meta["width"], meta.get("max_depth", 0) >= 2, len(pts))
         if existing is None or score > existing["score"]:
             by_name[name] = {
                 "name": name,
                 "width": meta["width"],
                 "scope": meta["scope"],
+                "max_depth": meta.get("max_depth", meta.get("depth", 0)),
                 "points": pts,
                 "score": score,
             }
@@ -2214,7 +2383,7 @@ def _parse_vcd_detailed(vcd_text: str):
 
 
 def _build_structured_waveform(vcd_text: str, preferred_names=None, max_signals: int = 10, max_points: int = 800):
-    """构建前端 Logic Analyzer 所需的结构化波形数据（优先展示 DUT 端口，避免截断后半段时序）"""
+    """构建前端 Logic Analyzer 所需的结构化波形数据（优先展示 DUT 端口，过滤 TB 辅助变量，避免截断后半段时序）"""
     by_name = _parse_vcd_detailed(vcd_text)
     if not by_name:
         return None
@@ -2222,27 +2391,80 @@ def _build_structured_waveform(vcd_text: str, preferred_names=None, max_signals:
     preferred_lower = [str(n).lower() for n in (preferred_names or []) if n]
     preferred_rank = {name: idx for idx, name in enumerate(preferred_lower)}
 
-    candidates = [
-        item for item in by_name.values()
+    all_items = list(by_name.values())
+    active_candidates = [
+        item for item in all_items
         if len(item["points"]) > 1 or any(v in ('x', 'z') for _, v in item["points"])
     ]
-    if not candidates:
-        candidates = list(by_name.values())
+    if not active_candidates:
+        active_candidates = all_items
 
-    # 优先排 DUT 接口端口，其次按 VCD 声明顺序；过滤掉典型 TB 内部循环临时变量（当端口已足够时）
-    tb_noise = {'i', 'j', 'k', 'idx', 'checks', 'errors', 'err_cnt', 'pass_cnt', 'fail_cnt', 'seed'}
-    dut_sigs = [c for c in candidates if c["name"].lower() in preferred_rank]
+    # 优先从全量 VCD 信号中按 IR 端口顺序匹配 DUT 端口（含常量复位/使能信号），避免混入 TB 临时变量
+    dut_sigs = [item for item in all_items if item["name"].lower() in preferred_rank]
     dut_sigs.sort(key=lambda c: preferred_rank[c["name"].lower()])
 
-    other_sigs = [c for c in candidates if c["name"].lower() not in preferred_rank and c["name"].lower() not in tb_noise]
-    noise_sigs = [c for c in candidates if c["name"].lower() not in preferred_rank and c["name"].lower() in tb_noise]
+    # 常见 Testbench 内部辅助变量黑名单
+    tb_noise = {
+        'i', 'j', 'k', 'idx', 'checks', 'errors', 'err_cnt', 'pass_cnt', 'fail_cnt',
+        'pass_count', 'fail_count', 'seed', 'ev', 'eb', 'tag', 'expected', 'exp',
+        'msg', 'test_cnt', 'cycle', 'a_ext', 'b_ext', 'ta', 'tb', 'te', 'tc',
+    }
+    dut_scoped = [
+        c for c in active_candidates
+        if c["name"].lower() not in preferred_rank
+        and c.get("max_depth", 0) >= 2
+        and c["name"].lower() not in tb_noise
+    ]
+    other_sigs = [
+        c for c in active_candidates
+        if c["name"].lower() not in preferred_rank
+        and c.get("max_depth", 0) < 2
+        and c["name"].lower() not in tb_noise
+    ]
+    noise_sigs = [
+        c for c in active_candidates
+        if c["name"].lower() not in preferred_rank and c["name"].lower() in tb_noise
+    ]
 
-    selected = (dut_sigs + other_sigs)[:max_signals]
-    if not selected:
-        selected = noise_sigs[:max_signals]
+    if dut_sigs:
+        # 已匹配到 IR 接口定义的 DUT 端口时，纯粹只展示 DUT 端口，彻底杜绝 TB 临时/task 变量混入
+        selected = dut_sigs[:max_signals]
+    elif dut_scoped:
+        selected = dut_scoped[:max_signals]
+    else:
+        selected = other_sigs[:max_signals] or noise_sigs[:max_signals]
 
     max_t = max((t for s in selected for t, _ in s["points"]), default=0)
     end_time = max(max_t + max(10, int(max_t * 0.02)), 20)
+
+    # 统计被测端口比特翻转覆盖率（Toggle Coverage：每个比特位是否同时经历过 0 与 1）
+    total_bits = 0
+    toggled_bits = 0
+    total_transitions = 0
+    for s in selected:
+        w = max(1, int(s.get('width') or 1))
+        pts = s.get('points') or []
+        total_transitions += max(0, len(pts) - 1)
+        # 仅统计正常有限位宽信号（排除超大字符串辅助寄存器）
+        if w > 128:
+            continue
+        mask = (1 << w) - 1
+        seen_0 = 0
+        seen_1 = 0
+        for _, v in pts:
+            if isinstance(v, int):
+                uv = v & mask
+                seen_1 |= uv
+                seen_0 |= ((~uv) & mask)
+        total_bits += w
+        toggled_bits += bin(seen_0 & seen_1).count('1')
+
+    coverage = {
+        'total_bits': total_bits,
+        'toggled_bits': toggled_bits,
+        'toggle_pct': round(100.0 * toggled_bits / total_bits, 1) if total_bits > 0 else 0.0,
+        'transitions': total_transitions,
+    }
 
     def compress_points(pts):
         if len(pts) <= max_points:
@@ -2254,6 +2476,7 @@ def _build_structured_waveform(vcd_text: str, preferred_names=None, max_signals:
 
     return {
         'end_time': end_time,
+        'coverage': coverage,
         'signals': [
             {
                 'name': s['name'],
@@ -2453,11 +2676,13 @@ async def generate_rtl(req: GenerateRTLRequest, _auth=DependsOnAuth):
             )
             raw = response.choices[0].message.content or ""
             rtl_code = _extract_verilog(raw)
+            rtl_code, rtl_lint = await _post_rtl_verify_and_heal(client, req, rtl_code)
 
             return GenerateRTLResponse(
                 rtl_language=req.rtl_language,
                 status="success",
                 rtl_code=rtl_code,
+                rtl_lint=rtl_lint,
                 module_name=req.ir.module_name,
                 message=ChatMessage(
                     role="assistant",
@@ -2509,6 +2734,44 @@ async def generate_direct_rtl(req: NL2IRRequest, _auth=DependsOnAuth):
         )
 
 
+async def _post_rtl_verify_and_heal(client, req: GenerateRTLRequest, rtl_code: str):
+    """对生成的 RTL 执行确定性端口/语法预检（含 iverilog -t null），若未通过则自动触发 1 次静默纠错"""
+    import asyncio
+    from simulation import lint_rtl_code
+    expected_ports = [s.name for s in (req.ir.interface_def or []) if getattr(s, "name", None)]
+    lint = await asyncio.to_thread(lint_rtl_code, rtl_code, req.rtl_language, expected_ports)
+    if lint.get("passed"):
+        return rtl_code, lint
+
+    try:
+        fix_prompt = (
+            f"上一轮生成的 RTL 未通过语法与接口预检，报错如下：\n```\n{lint.get('errors', '')}\n```\n\n"
+            f"请严格对照 HardwareIR 修复上述问题并输出完整可编译的 ```verilog ... ``` 代码块：\n"
+            f"## HardwareIR\n```json\n{req.ir.model_dump_json(indent=2, exclude_none=True)}\n```\n\n"
+            f"## 待修复 RTL\n```verilog\n{rtl_code}\n```"
+        )
+        resp = await asyncio.to_thread(
+            lambda: client.chat.completions.create(
+                model=req.model_name,
+                messages=[
+                    {"role": "system", "content": build_rtl_system_prompt(req.rtl_language)},
+                    {"role": "user", "content": fix_prompt},
+                ],
+                temperature=0.05,
+                max_tokens=8192,
+            )
+        )
+        repaired = _extract_verilog((resp.choices[0].message.content or "") if resp and resp.choices else "")
+        if repaired and "module" in repaired:
+            lint2 = await asyncio.to_thread(lint_rtl_code, repaired, req.rtl_language, expected_ports)
+            lint2["auto_repaired"] = True
+            if lint2.get("passed"):
+                return repaired, lint2
+    except Exception as exc:
+        logger.warning("Post-RTL auto-repair skipped: %s", exc)
+    return rtl_code, lint
+
+
 async def _generate_rtl_stream(req: GenerateRTLRequest) -> AsyncGenerator[str, None]:
     """SSE 流式生成 RTL 代码"""
     try:
@@ -2540,9 +2803,10 @@ async def _generate_rtl_stream(req: GenerateRTLRequest) -> AsyncGenerator[str, N
                 accumulated += content
                 yield f"data: {json.dumps({'content': content})}\n\n"
 
-        # 流结束，发送完整代码和 done 标记
+        # 流结束，执行 Post-RTL 语法/端口预检（若异常则自动静默纠错一次）并发送完整代码和 done 标记
         clean_code = _extract_verilog(accumulated)
-        yield f"data: {json.dumps({'done': True, 'rtl_code': clean_code, 'rtl_language': req.rtl_language, 'module_name': req.ir.module_name, 'total_chars': len(clean_code)})}\n\n"
+        clean_code, rtl_lint = await _post_rtl_verify_and_heal(client, req, clean_code)
+        yield f"data: {json.dumps({'done': True, 'rtl_code': clean_code, 'rtl_lint': rtl_lint, 'rtl_language': req.rtl_language, 'module_name': req.ir.module_name, 'total_chars': len(clean_code)})}\n\n"
 
     except (APIError, APIConnectionError, APITimeoutError, AuthenticationError) as e:
         logger.error(f"Stream error: {e}")

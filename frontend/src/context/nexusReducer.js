@@ -5,19 +5,28 @@ import { buildFixHistoryEntry, planLinkedUndo, revertEntriesOnIR } from '../data
 const IR_MUTATIONS = new Set([
   'SET_IR_DATA', 'APPLY_IR_FIX', 'UPDATE_INTERFACE', 'UPDATE_TIMING_FSM',
   'UPDATE_CONTROL_DATA', 'UPDATE_CONSTRAINT', 'SET_NOTES', 'SET_EXCEPTION_LOGIC',
-  'RESTORE_IR_SNAPSHOT', 'UNDO_IR_FIX', 'REDO_IR_FIX', 'UNDO_RESOLVE', 'RESET_ALL', 'SET_MODULE_NAME', 'SET_FSM_DETAILS',
+  'RESTORE_IR_SNAPSHOT', 'UNDO_IR_FIX', 'UNDO_ALL_IR_FIXES', 'REDO_IR_FIX', 'UNDO_RESOLVE', 'RESET_ALL', 'SET_MODULE_NAME', 'SET_FSM_DETAILS',
 ]);
 
 export function resolveDesignModelConfig(state) {
   const selection = state.workspaceUI?.designModel || { providerId: state.activeProviderId, model: state.llmModelName };
-  const provider = state.providers?.find(item => item.id === selection.providerId);
+  let provider = state.providers?.find(item => item.id === selection.providerId);
+  let model = selection.model;
+  // If session originally started with virtual 'server-default' and user later configured a BYOK provider,
+  // seamlessly fall back to the active BYOK provider instead of failing.
+  if (!provider && selection.providerId === 'server-default' && state.providers?.length) {
+    provider = state.providers.find(item => item.id === state.activeProviderId) || state.providers[0];
+    if (provider && !provider.models.includes(model)) {
+      model = provider.selectedModel || provider.models[0] || '';
+    }
+  }
   if (!provider) throw new Error('硬件流程锁定的供应商不存在，请恢复该供应商或新建会话。');
-  if (!provider.models.includes(selection.model)) throw new Error(`硬件流程锁定的模型 ${selection.model || '（未选择）'} 已移除，请恢复该模型或新建会话。`);
+  if (!provider.models.includes(model)) throw new Error(`硬件流程锁定的模型 ${model || '（未选择）'} 已移除，请恢复该模型或新建会话。`);
   if (!provider.apiUrl || !provider.apiKey) throw new Error('硬件流程供应商的 API 地址或密钥未配置，请在供应商管理中补全。');
-  return { providerId: provider.id, llmApiUrl: provider.apiUrl, llmApiKey: provider.apiKey, llmModelName: selection.model, llmApiProtocol: provider.apiProtocol || 'chat_completions' };
+  return { providerId: provider.id, llmApiUrl: provider.apiUrl, llmApiKey: provider.apiKey, llmModelName: model, llmApiProtocol: provider.apiProtocol || 'chat_completions' };
 }
 
-export const HARDWARE_MODEL_ENDPOINTS = new Set(['check-intent', 'nl-to-ir', 'nl-to-ir-split', 'nl-to-ir-phase2', 'auto-fix', 'analyze-fix', 'generate-rtl', 'generate-direct-rtl', 'generate-tb', 'run-simulation']);
+export const HARDWARE_MODEL_ENDPOINTS = new Set(['check-intent', 'nl-to-ir', 'nl-to-ir-split', 'nl-to-ir-phase2', 'auto-fix', 'analyze-fix', 'generate-rtl', 'generate-direct-rtl', 'generate-tb', 'run-simulation', 'repair-sim']);
 
 export function hardwareRequestOptions(state, url, options) {
   if (!HARDWARE_MODEL_ENDPOINTS.has(String(url).split('?')[0].split('/').pop())) return options;
@@ -60,7 +69,7 @@ export function nexusReducer(state, action) {
   const next = reduceNexusState(state, action);
   const changed = IR_MUTATIONS.has(action.type) || ((action.type === 'SET_AUTH' || (action.type === 'SET_PROVIDERS' && action.payload.isAuthenticated)) && state.isDemoMode);
   if (changed && next !== state) {
-    const preserveUndo = action.type === 'APPLY_IR_FIX' || action.type === 'UNDO_IR_FIX' || action.type === 'REDO_IR_FIX' || action.type === 'RESTORE_IR_SNAPSHOT';
+    const preserveUndo = action.type === 'APPLY_IR_FIX' || action.type === 'UNDO_IR_FIX' || action.type === 'UNDO_ALL_IR_FIXES' || action.type === 'REDO_IR_FIX' || action.type === 'RESTORE_IR_SNAPSHOT';
     return { ...next, irRevision: (state.irRevision || 0) + 1, checkedRevision: null,
       checkStatus: 'unchecked', generateLocked: true, currentStage: Math.min(next.currentStage, 2),
       rtlCode: '', hasGeneratedRTL: false, tbCode: '', simOutput: '', waveformUrl: '', waveformData: null, checkPending: false,
@@ -116,6 +125,7 @@ export const ActionTypes = {
   SAVE_IR_SNAPSHOT: 'SAVE_IR_SNAPSHOT',
   RESTORE_IR_SNAPSHOT: 'RESTORE_IR_SNAPSHOT',
   UNDO_IR_FIX: 'UNDO_IR_FIX',
+  UNDO_ALL_IR_FIXES: 'UNDO_ALL_IR_FIXES',
   REDO_IR_FIX: 'REDO_IR_FIX',
   UNDO_RESOLVE: 'UNDO_RESOLVE',
 
@@ -397,6 +407,7 @@ function reduceNexusState(state, action) {
       return { ...state, irSnapshotBeforeFix: action.payload, showUndoBar: true };
     case ActionTypes.UNDO_IR_FIX:
     case ActionTypes.RESTORE_IR_SNAPSHOT: {
+      if (state.hasGeneratedRTL || state.rtlCode) return state;
       const history = state.irFixHistory || [];
       const activeHistory = history.filter(e => e && !e.undone);
       const targetRevision = action.type === ActionTypes.UNDO_IR_FIX
@@ -537,7 +548,75 @@ function reduceNexusState(state, action) {
       };
     }
 
+    case ActionTypes.UNDO_ALL_IR_FIXES: {
+      if (state.hasGeneratedRTL || state.rtlCode) return state;
+      const history = state.irFixHistory || [];
+      const activeHistory = history.filter(e => e && !e.undone);
+      if (!activeHistory.length) {
+        if (!state.irSnapshotBeforeFix) return state;
+        return reduceNexusState(state, { type: ActionTypes.RESTORE_IR_SNAPSHOT });
+      }
+      const earliest = activeHistory[0];
+      const snap = earliest.beforeSnapshot;
+      if (!snap) return state;
+      const undoneRevisions = activeHistory.map(e => e.revision);
+      const undoneSet = new Set(undoneRevisions);
+      const nextHistory = history.map(e => undoneSet.has(e.revision) ? { ...e, undone: true } : e);
+      const nextMessages = (state.messages || []).map(m =>
+        m.kind === 'fix' && undoneSet.has(m.revision)
+          ? { ...m, report: { ...m.report, undone: true } }
+          : m
+      );
+      const preUndoSnapshot = {
+        backendIR: state.backendIR,
+        moduleName: state.moduleName,
+        fsmDetails: state.fsmDetails,
+        interfaceDefs: state.interfaceDefs,
+        timingFSM: state.timingFSM,
+        controlDataFlow: state.controlDataFlow,
+        constraints: state.constraints,
+        notes: state.notes,
+        exceptionLogic: state.exceptionLogic,
+        defects: state.defects,
+      };
+      const nextRedoStack = [
+        ...(state.irRedoStack || []),
+        {
+          snapshot: preUndoSnapshot,
+          undoneRevisions,
+          titles: activeHistory.map(e => e.targetTitle).filter(Boolean),
+        },
+      ].slice(-15);
+      const restoredDefects = snap.defects || state.defects;
+      const hasFatal = (restoredDefects || []).some(d => d.type === 'fatal' && !d.ignored && !d.resolved);
+      const nextLastIRFix = state.lastIRFix && undoneSet.has(state.lastIRFix.revision)
+        ? { ...state.lastIRFix, undone: true }
+        : state.lastIRFix;
+      return {
+        ...state,
+        backendIR: snap.backendIR || null,
+        moduleName: snap.moduleName,
+        fsmDetails: snap.fsmDetails,
+        interfaceDefs: snap.interfaceDefs,
+        timingFSM: snap.timingFSM,
+        controlDataFlow: snap.controlDataFlow,
+        constraints: snap.constraints,
+        notes: snap.notes,
+        exceptionLogic: snap.exceptionLogic,
+        defects: restoredDefects,
+        irFixHistory: nextHistory,
+        irRedoStack: nextRedoStack,
+        lastIRFix: nextLastIRFix,
+        messages: nextMessages,
+        highlightedCells: {},
+        generateLocked: hasFatal,
+        irSnapshotBeforeFix: null,
+        showUndoBar: false,
+      };
+    }
+
     case ActionTypes.REDO_IR_FIX: {
+      if (state.hasGeneratedRTL || state.rtlCode) return state;
       const stack = state.irRedoStack || [];
       if (!stack.length) return state;
       const top = stack[stack.length - 1];

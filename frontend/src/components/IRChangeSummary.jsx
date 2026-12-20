@@ -8,6 +8,7 @@ export default function IRChangeSummary({
   isLatestRound = true,
   currentRevision,
   onUndo,
+  onUndoAll,
   onRedo,
   busy,
   canUndo,
@@ -76,15 +77,28 @@ export default function IRChangeSummary({
                 </button>
               )}
               {showUndo && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => onUndo?.(latestActive?.revision)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 hover:text-slate-900 dark:hover:text-white border border-slate-200/80 dark:border-slate-700 transition-colors shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
-                >
-                  <Undo2 size={12} />
-                  <span>{copy('撤销最近一项', 'Undo latest')}</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => onUndo?.(latestActive?.revision)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 hover:text-slate-900 dark:hover:text-white border border-slate-200/80 dark:border-slate-700 transition-colors shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
+                  >
+                    <Undo2 size={12} />
+                    <span>{copy('撤销最近一项', 'Undo latest')}</span>
+                  </button>
+                  {onUndoAll && activeReports.length > 1 && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => onUndoAll?.()}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-100 dark:hover:bg-amber-500/25 border border-amber-200/80 dark:border-amber-500/30 transition-colors shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      <Undo2 size={12} />
+                      <span>{copy('一键撤回全部', 'Undo all')}</span>
+                    </button>
+                  )}
+                </>
               )}
             </div>
           </div>

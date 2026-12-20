@@ -232,7 +232,7 @@ function IRHelpTooltip({ title, text }) {
 
 export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 'system', onThemeChange, onOpenSettings, storageConfig = null, storageError = '', onReady }) {
   const copy = workspaceCopy(lang);
-  const { state, addMessage, updateMessage, sessionFetch, applyIRFix, beginRepair, endRepair, isRevisionCurrent, sessionId, sessions, sessionReady, sessionError, switchSession, updateSessions, setWorkspaceUI, isSessionVisible: isSessionCurrent, setSaveDestination, submitNL, generateDirectRTL, runStaticCheck, pauseTask, autoFixIR, generateRTL, generateTB, runSim, undoFix, redoFix, updateInterface, updateTimingFSM, updateControlData, updateConstraint, setNotes, setExceptionLogic, ignoreDefect } = useNexus();
+  const { state, getLiveState, addMessage, updateMessage, sessionFetch, applyIRFix, beginRepair, endRepair, isRevisionCurrent, sessionId, sessions, sessionReady, sessionError, switchSession, updateSessions, setWorkspaceUI, isSessionVisible: isSessionCurrent, setSaveDestination, submitNL, generateDirectRTL, runStaticCheck, pauseTask, autoFixIR, generateRTL, generateTB, runSim, repairSim, undoFix, undoAllFixes, redoFix, updateInterface, updateTimingFSM, updateControlData, updateConstraint, setNotes, setExceptionLogic, ignoreDefect } = useNexus();
   const input = state.workspaceUI?.input || '';
   const inputRef = useRef(input);
   inputRef.current = input;
@@ -514,8 +514,10 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
 
 
   const applyMatrixFix = useCallback(async (items, solutionByDefectId, { userReceipt = '', targetTitle = '' } = {}) => {
-    if (!items?.length || !beginRepair()) return false;
-    const revision = state.irRevision;
+    if (!items?.length) return { ok: false, error: copy('未选择待修复项', 'No items selected') };
+    if (!beginRepair()) return { ok: false, error: copy('当前已有进行中的请求或模型未就绪，请稍候重试', 'Another request is running or model config is unavailable') };
+    const live = getLiveState() || state;
+    const revision = live.irRevision;
     if (userReceipt) {
       addMessage('user', userReceipt);
     }
@@ -540,9 +542,9 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
       revision,
       status: 'pending',
     });
-    let ok = false;
+    let result = { ok: false, error: '' };
     try {
-      const backendIR = frontendToBackendIR(state);
+      const backendIR = frontendToBackendIR(live);
       const defectsPayload = items.map(d => {
         const sol = normalizedSolutions[d.id] || `${d.title}: ${d.description || ''}`;
         return {
@@ -553,20 +555,20 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
           suggestions: [sol],
         };
       });
-      const res = await sessionFetch(`${state.apiUrl}/auto-fix`, {
+      const res = await sessionFetch(`${live.apiUrl}/auto-fix`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          api_url: state.llmApiUrl,
-          api_key: state.llmApiKey,
-          model_name: state.llmModelName,
-          api_protocol: state.llmApiProtocol,
+          api_url: live.llmApiUrl,
+          api_key: live.llmApiKey,
+          model_name: live.llmModelName,
+          api_protocol: live.llmApiProtocol,
           ir: backendIR,
           defects: defectsPayload,
         }),
       });
-      const data = await res.json();
-      if (!isSessionCurrent()) return false;
+      const data = await res.json().catch(() => ({}));
+      if (!isSessionCurrent()) return { ok: false, error: copy('会话已切换', 'Session changed') };
       if (res.ok && data.status === 'success' && data.fixed_ir) {
         applyIRFix(backendToFrontendIR(data.fixed_ir), items[0].id, revision, eventId, {
           defectIds: items.map(item => item.id),
@@ -574,26 +576,31 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
           appliedSolution: appliedText,
           solutionByDefectId: normalizedSolutions,
         });
-        ok = true;
-      } else if (isRevisionCurrent(revision)) {
-        updateMessage(eventId, revision, {
-          status: 'error',
-          content: copy('修复失败，请在检查矩阵中重试或调整自定义建议。', 'Repair failed. Retry from the matrix or adjust your custom instruction.'),
-        });
+        result = { ok: true };
+      } else {
+        const errText = data?.error_detail || data?.detail || data?.message?.content || `HTTP ${res.status}`;
+        result = { ok: false, error: String(errText).slice(0, 120) };
+        if (isRevisionCurrent(revision)) {
+          updateMessage(eventId, revision, {
+            status: 'error',
+            content: copy(`修复失败：${result.error}`, `Repair failed: ${result.error}`),
+          });
+        }
       }
     } catch (error) {
       console.error('matrix auto-fix error:', error);
+      result = { ok: false, error: error?.message || copy('网络或模型请求异常', 'Network or model error') };
       if (isSessionCurrent() && isRevisionCurrent(revision)) {
         updateMessage(eventId, revision, {
           status: 'error',
-          content: copy('修复请求失败，请检查网络或重试。', 'Repair request failed. Check connection and retry.'),
+          content: copy(`修复请求失败：${result.error}`, `Repair request failed: ${result.error}`),
         });
       }
     } finally {
       endRepair();
     }
-    return ok;
-  }, [state, beginRepair, endRepair, addMessage, updateMessage, sessionFetch, isSessionCurrent, isRevisionCurrent, applyIRFix, copy]);
+    return result;
+  }, [state, getLiveState, beginRepair, endRepair, addMessage, updateMessage, sessionFetch, isSessionCurrent, isRevisionCurrent, applyIRFix, copy]);
 
   const handleAnalyzeAdvice = useCallback(async (defect, advice) => {
     if (!advice?.trim()) return null;
@@ -1077,8 +1084,8 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                       onChange={value => updateSectionField(row.id, { signed: value === '' ? null : value === 'true' })}
                       className={`ws-ir-signed-select w-full min-w-0 ${state.highlightedCells?.[row.id]?.signed ? 'text-amber-700 dark:text-amber-300 font-semibold' : text}`}
                       options={[{ value: '', label: copy('未指定', 'Unspecified') }, { value: 'true', label: copy('有符号', 'Signed') }, { value: 'false', label: copy('无符号', 'Unsigned') }]} />
-                    : <input aria-label={`${row.id} ${columns[i]}`} value={vals[i]??''} onChange={e=>updateSectionField(row.id,{[k]:e.target.value})}
-                      className={`w-full bg-transparent rounded-md px-1.5 py-0.5 text-xs border border-transparent group-hover:border-slate-300 dark:group-hover:border-zinc-600 focus:border-blue-500 focus:bg-white dark:focus:bg-zinc-800/70 focus:outline-none font-mono ${state.highlightedCells?.[row.id]?.[k] ? 'text-amber-700 dark:text-amber-300 font-semibold' : text}`} />}
+                    : <input aria-label={`${row.id} ${columns[i]}`} title={String(vals[i] ?? '')} value={vals[i]??''} onChange={e=>updateSectionField(row.id,{[k]:e.target.value})}
+                      className={`w-full bg-transparent rounded-md px-1.5 py-0.5 text-xs truncate border border-transparent group-hover:border-slate-300 dark:group-hover:border-zinc-600 focus:border-blue-500 focus:bg-white dark:focus:bg-zinc-800/70 focus:outline-none font-mono ${state.highlightedCells?.[row.id]?.[k] ? 'text-amber-700 dark:text-amber-300 font-semibold' : text}`} />}
                   </td>))}
                 </tr>
               );
@@ -1099,7 +1106,7 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
       <div className="flex-1 min-h-0 flex overflow-hidden workspace-shell">
         <aside className={`workspace-sidebar ws-sidebar-glass ${sidebarOn ? 'is-expanded' : 'is-collapsed'} shrink-0 border-r ${border}`}>
           <div className="flex flex-col h-full w-full">
-            <div className="ws-sidebar-header h-11 shrink-0 border-b border-slate-200/60 dark:border-slate-800/70">
+            <div className="ws-sidebar-header h-12 shrink-0 border-b border-slate-200/60 dark:border-slate-800/70">
               <div className="ws-sidebar-brand select-none" aria-hidden={!sidebarOn}>
                 <span className="ws-sidebar-brand-logo">
                   <img src="/logo-new.png" alt="" draggable={false} className="w-6 h-6 object-contain pointer-events-none" />
@@ -1314,9 +1321,19 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
 
         <main className="flex-1 min-w-0 flex overflow-hidden">
           <div className={`workspace-conversation min-w-0 flex-1 flex flex-col border-r ${border}`}>
-            {activeProject && <div className="workspace-project-heading" role="status" aria-label={copy('当前项目', 'Current project')}><FolderOpen size={18}/><span title={activeProject.path}>{activeProject.name}</span></div>}
-            {/* 顶部步骤条 Header Bar */}
+            {/* 顶部步骤条 Header Bar（与左右两栏 48px 严格一字齐平） */}
             <div className="ws-topbar shrink-0 h-12 flex items-center justify-between gap-2 px-3">
+              <div className="flex items-center gap-2 min-w-0">
+                {activeProject && (
+                  <div
+                    className="inline-flex items-center gap-1.5 max-w-[168px] px-2.5 h-[30px] rounded-full border border-slate-200/80 dark:border-zinc-700/80 bg-white/80 dark:bg-zinc-800/80 text-[12px] font-semibold text-slate-700 dark:text-slate-200 shrink-0"
+                    role="status"
+                    aria-label={copy('当前项目', 'Current project')}
+                  >
+                    <FolderOpen size={13.5} className="text-blue-600 dark:text-sky-400 shrink-0" />
+                    <span className="truncate" title={activeProject.path}>{activeProject.name}</span>
+                  </div>
+                )}
               <div data-glass-host="" className="ws-stage-track ws-stage-track-compact min-w-0 rounded-full">
                 <GlassLayer material="clear" tint={0.48} blur={3} swell={false} pull={false} restHeight={30} optics={COMPOSER_GLASS_OPTICS} />
                 {stages.map((s,i)=>(
@@ -1329,6 +1346,7 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                     {i<3&&<ArrowRight className="w-2.5 h-2.5 mx-0.5 text-slate-300/80 dark:text-zinc-600 shrink-0" />}
                   </div>
                 ))}
+              </div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 <GlassButton
@@ -1419,9 +1437,10 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                           isLatestRound={isLatestRound}
                           currentRevision={state.irRevision}
                           onUndo={undoFix}
+                          onUndoAll={undoAllFixes}
                           onRedo={redoFix}
-                          canUndo={isLatestRound && hasActiveUndoableFix && !state.rtlCode && !isBusy}
-                          canRedo={isLatestRound && hasRedoableFix && !state.rtlCode && !isBusy}
+                          canUndo={isLatestRound && hasActiveUndoableFix && !state.hasGeneratedRTL && !state.rtlCode && !isBusy}
+                          canRedo={isLatestRound && hasRedoableFix && !state.hasGeneratedRTL && !state.rtlCode && !isBusy}
                           busy={isBusy}
                         />
                       </div>
@@ -1481,6 +1500,7 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                           repairReportsByDefectId={repairReportsByDefectId}
                           irFixHistory={state.irFixHistory || []}
                           historical={!latestCheck}
+                          rtlGenerated={Boolean(state.hasGeneratedRTL || state.rtlCode)}
                           roundNumber={checkRoundIdx || null}
                           busy={isBusy}
                           lang={lang}
@@ -1502,6 +1522,8 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                           verificationStatus={msg.verificationStatus}
                           moduleName={state.moduleName}
                           lang={lang}
+                          onRepairSim={!historical ? repairSim : null}
+                          busy={isProcessing || state.simRunning}
                         />
                       )}
                       {msg.code && (
@@ -1511,6 +1533,14 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                               <FileCode2 className="w-3.5 h-3.5 text-blue-600 dark:text-sky-400 shrink-0" />
                               <span>{msg.kind === 'tb' ? 'Testbench' : msg.rtlLanguage === 'systemverilog' ? 'SystemVerilog RTL' : 'Verilog RTL'}</span>
                               <span className="ws-code-meta">{t.chars(msg.code.length)}</span>
+                              {msg.rtlLint?.passed && (
+                                <span
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25"
+                                  title={msg.rtlLint.auto_repaired ? copy('生成后预检发现语法/端口异常并已自动静默纠错通过', 'Auto-repaired and passed Post-RTL lint') : copy(`已通过 ${msg.rtlLint.tool === 'iverilog' ? 'Icarus Verilog' : '结构化'} 语法与接口预检`, 'Passed Post-RTL syntax & port lint')}
+                                >
+                                  ✓ {msg.rtlLint.auto_repaired ? copy('已自愈预检', 'Auto-healed') : copy('预检通过', 'Lint OK')}
+                                </span>
+                              )}
                             </span>
                             <span className="ws-code-actions" onClick={e => e.stopPropagation()}>
                               <CopyButton lang={lang} getText={() => msg.code} className="ws-code-btn" title={t.copyCode} iconClassName="w-3 h-3"><span>{t.copy}</span></CopyButton>
@@ -1689,7 +1719,22 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
               <div data-glass-host="" className={`workspace-composer ws-composer-shell rounded-[26px] ${listening ? 'is-voice-active' : ''}`}>
                 <GlassLayer material="clear" tint={0.45} blur={3.5} swell={false} pull={false} restHeight={56} optics={COMPOSER_GLASS_OPTICS} />
                 <div className="ws-composer-action-strip flex items-center gap-1.5 px-4 py-2 border-b border-slate-200/40 dark:border-white/10 rounded-t-[26px]">
-                  <div className="flex-1 text-xs text-slate-500">{pausedResumeAction ? copy('当前任务已暂停，可随时继续', 'Task paused. Resume anytime.') : hasIR && (state.generateLocked ? (hasChecked ? copy('修改后请再次检查当前 IR', 'Run the check again after editing the IR') : copy('先检查当前 IR', 'Check the current IR first')) : !state.rtlCode ? copy('检查通过，可生成 RTL', 'Check passed. You can generate RTL.') : '')}</div>
+                  <div className="flex-1 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 min-w-0">
+                    <span className="w-1.5 h-1.5 rounded-full bg-blue-500/80 shrink-0" />
+                    <span className="truncate">
+                      {pausedResumeAction
+                        ? copy('当前任务已暂停，可随时继续', 'Task paused. Resume anytime.')
+                        : hasIR && state.generateLocked
+                          ? (hasChecked ? copy('修改后请再次检查当前 IR', 'Run the check again after editing the IR') : copy('先完成静态检查以解锁 RTL 生成', 'Run static check to unlock RTL generation'))
+                          : hasIR && !state.rtlCode
+                            ? copy('静态检查已通过 · 可选择目标语言并生成 RTL', 'Static check passed · Ready to generate RTL')
+                            : state.rtlCode && !state.tbCode
+                              ? copy('RTL 代码已就绪 · 可一键生成自检 Testbench', 'RTL ready · Generate self-checking Testbench')
+                              : state.rtlCode && state.tbCode
+                                ? copy('RTL 与 Testbench 已就绪 · 点击右侧启动闭环仿真验证', 'RTL & Testbench ready · Run closed-loop simulation')
+                                : copy('就绪', 'Ready')}
+                    </span>
+                  </div>
                   {pausedResumeAction && <button type="button" onClick={pausedResumeAction} className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-blue-600 text-white hover:bg-blue-700 shadow-sm transition-colors"><Play size={11} fill="currentColor"/><span>{copy('继续运行', 'Continue')}</span></button>}
                   {hasIR && state.checkStatus === 'failed' && state.checkEventId && <button type="button" onClick={autoFixIR} disabled={isProcessing || state.simRunning} className="text-xs px-2 py-1 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 disabled:opacity-40">{copy('自动修复全部', 'Auto-fix all')}</button>}
                   {currentStage >= 3 && !state.generateLocked && !state.rtlCode && !isProcessing && languagePicker}
@@ -1801,7 +1846,20 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                 getFields={r=>({pipelineStages:r.pipelineStages,stateTransition:r.stateTransition,condition:r.condition})}
                 emptyHint={copy('无需状态机', 'No FSM needed')} tooltip={copy('有没有状态？在不同状态之间怎么切换？', 'States and the conditions for switching between them')} />}
               <DimSection icon={<ArrowLeftRight className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />} iconBg="bg-amber-500/10" target="control_data_flow" title={copy('控制与数据流 · Control & Data', 'Control & Data Flow')}
-                columns={copy(['触发源','逻辑表达式','数据通路'], ['Trigger', 'Expression', 'Data path'])} data={state.controlDataFlow}
+                columns={copy(['触发源','逻辑表达式','数据通路'], ['Trigger', 'Expression', 'Data path'])} data={(() => {
+                  const rows = state.controlDataFlow || [];
+                  const tsSet = new Set(
+                    rows
+                      .filter(r => r.id?.startsWith('ts-'))
+                      .map(r => `${String(r.signalName || '').trim().toLowerCase()}::${String(r.logicExpr || '').replace(/\s+/g, '').toLowerCase()}`),
+                  );
+                  return rows.filter(r => {
+                    if (!r.id?.startsWith('dp-')) return true;
+                    if (state.highlightedCells?.[r.id]) return true;
+                    const key = `${String(r.name || '').trim().toLowerCase()}::${String(r.expression || '').replace(/\s+/g, '').toLowerCase()}`;
+                    return !tsSet.has(key);
+                  });
+                })()}
                 getValues={r=>r.id.startsWith('ts-')?[r.signalName,r.logicExpr,r.triggerCondition]:[r.name,r.expression,r.description]}
                 getFields={r=>r.id.startsWith('ts-')?{signalName:r.signalName,logicExpr:r.logicExpr,triggerCondition:r.triggerCondition}:{name:r.name,expression:r.expression,description:r.description}}
                 emptyHint={t.empty} tooltip={copy('每个输出信号是怎么算出来的？由什么触发？', 'How each output is calculated and what triggers it')} />
@@ -1817,7 +1875,7 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                   <span className="ws-ir-icon-badge bg-violet-500/10"><StickyNote className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" /></span>
                   <span className="text-[12px] font-semibold tracking-tight text-slate-800 dark:text-slate-100">{copy('通用注释 · Notes', 'Notes')}</span>
                 </div>
-                <textarea data-ir-target="notes" value={state.notes||''} onChange={e=>setNotes(e.target.value)}
+                <textarea data-ir-target="notes" value={(state.notes||'').replace(/📌\s*/g, '• ')} onChange={e=>setNotes(e.target.value)}
                   className="w-full px-3.5 py-2.5 text-xs leading-relaxed resize-none outline-none bg-transparent text-slate-700 dark:text-slate-200 placeholder:text-slate-400/80" rows={3} placeholder={copy('添加通用设计注释…', 'Add general design notes…')} />
               </div>
               {/* 异常逻辑 */}

@@ -187,7 +187,7 @@ class NL2IRRequest(BaseModel):
     api_url: str = Field(..., description="LLM API 地址，如 https://api.deepseek.com/v1")
     api_key: str = Field(..., description="LLM API Key")
     api_protocol: Literal["chat_completions", "messages", "responses"] = "chat_completions"
-    model_name: str = Field(default="deepseek-chat", description="模型名称")
+    model_name: str = Field(default="deepseek-flash", description="模型名称")
     message: str = Field(..., min_length=1, description="用户的自然语言硬件需求描述")
     extra_instruction: str = Field(default="", description="额外的约束或风格指导")
     rtl_language: Literal["verilog", "systemverilog"] = Field(default="verilog", description="RTL 输出语言")
@@ -203,7 +203,7 @@ class GenerateRTLRequest(BaseModel):
     api_url: str = Field(..., description="LLM API 地址")
     api_key: str = Field(..., description="LLM API Key")
     api_protocol: Literal["chat_completions", "messages", "responses"] = "chat_completions"
-    model_name: str = Field(default="deepseek-chat", description="模型名称")
+    model_name: str = Field(default="deepseek-flash", description="模型名称")
     ir: HardwareIR = Field(..., description="已通过检查的 HardwareIR")
     stream: bool = Field(default=True, description="是否使用流式输出 (SSE)")
     extra_instruction: str = Field(default="", description="额外的 RTL 风格指导")
@@ -257,6 +257,7 @@ class GenerateRTLResponse(BaseModel):
     module_name: str = Field(default="", description="模块名")
     message: ChatMessage = Field(..., description="助手消息")
     error_detail: Optional[str] = Field(default=None)
+    rtl_lint: Optional[dict] = Field(default=None, description="Post-RTL 语法与端口预检结果")
 
 
 class AutoFixRequest(BaseModel):
@@ -264,7 +265,7 @@ class AutoFixRequest(BaseModel):
     api_url: str = Field(..., description="LLM API 地址")
     api_key: str = Field(..., description="LLM API Key")
     api_protocol: Literal["chat_completions", "messages", "responses"] = "chat_completions"
-    model_name: str = Field(default="deepseek-chat", description="模型名称")
+    model_name: str = Field(default="deepseek-flash", description="模型名称")
     ir: HardwareIR = Field(..., description="当前有缺陷的 HardwareIR")
     defects: list[Defect] = Field(..., description="待修复的缺陷列表")
 
@@ -282,7 +283,7 @@ class AnalyzeFixRequest(BaseModel):
     api_url: str = Field(...)
     api_key: str = Field(...)
     api_protocol: Literal["chat_completions", "messages", "responses"] = "chat_completions"
-    model_name: str = Field(default="deepseek-chat")
+    model_name: str = Field(default="deepseek-flash")
     ir: HardwareIR = Field(...)
     defect: Defect = Field(...)
     user_solution: str = Field(..., description="用户提出的自定义修复方案")

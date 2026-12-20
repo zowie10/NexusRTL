@@ -66,14 +66,28 @@ const i18n = {
     configAPI: '配置 API',
     changelog: '更新日志',
     contact: '联系我们',
-    releasePillVersion: 'v2.6',
-    releasePillText: '精密硅晶质感 · 单条精准撤回 · 波形分析仪升级',
+    releasePillVersion: 'v2.6.1',
+    releasePillText: 'Post-RTL 预检自愈 · 波形覆盖率 · Questa 总线重组',
     releaseModalTitle: '更新日志',
     releases: [
       {
-        version: 'v2.6.0',
+        version: 'v2.6.1',
         date: '2026.12',
         badge: 'LATEST',
+        headline: '闭环仿真自愈 · 波形分析仪增强与三栏工作台精修',
+        items: [
+          { kind: 'NEW', text: '新增 Post-RTL 确定性语法与接口预检（含 iverilog -t null -Wall），异常时后端自动触发静默纠错并点亮「预检通过 / 已自愈预检」徽标。' },
+          { kind: 'NEW', text: '新增仿真失败/未自检一键「AI 自愈重跑」（/api/repair-sim），自动诊断报错日志修复 RTL/Testbench 并重跑闭环验证。' },
+          { kind: 'NEW', text: '逻辑分析仪新增端口比特翻转覆盖率（Toggle Coverage）统计徽标，最高缩放上限提升至 64× 并支持自适应刻度。' },
+          { kind: 'FIXED', text: '修复 Questa/ModelSim 按位拆散总线导致多比特信号变平直线、TB task 变量混入波形，以及带说明的 NEXUSRTL_PASS 误判「未自检」。' },
+          { kind: 'FIXED', text: '修复液态玻璃设置弹窗挂载、折叠态侧栏图标 hover 偏移、波形 Bin 模式文字溢出与工作台顶栏三栏 48px 对齐；增强波形横向滚动条对比度。' },
+          { kind: 'IMPROVED', text: '一级首页新增版本定位胶囊与香槟金准星光标，修复底部 X-Ray 透视镜双语文字重叠问题；DeepSeek 默认模型升级为 deepseek-flash。' },
+        ],
+      },
+      {
+        version: 'v2.6.0',
+        date: '2026.12',
+        badge: 'RELEASE',
         headline: '静态检查引擎加固 · 仿真波形链路升级与三档工程质感',
         items: [
           { kind: 'NEW', text: '重构 IR 变更回溯栈：基于字段级依赖图实现单条精准撤回、关联修改自动联撤与无损重做（Redo）。' },
@@ -197,14 +211,28 @@ const i18n = {
     configAPI: 'Config API',
     changelog: 'Changelog',
     contact: 'Contact',
-    releasePillVersion: 'v2.6',
-    releasePillText: 'Precision Silicon UI · Surgical Undo/Redo · Logic Analyzer',
+    releasePillVersion: 'v2.6.1',
+    releasePillText: 'Post-RTL Lint · Sim Self-Healing · Toggle Coverage',
     releaseModalTitle: 'Changelog',
     releases: [
       {
-        version: 'v2.6.0',
+        version: 'v2.6.1',
         date: 'Dec 2026',
         badge: 'LATEST',
+        headline: 'Closed-Loop Sim Self-Healing · Waveform Upgrade & UI Polish',
+        items: [
+          { kind: 'NEW', text: 'Added deterministic Post-RTL syntax & port lint (iverilog -t null -Wall) with silent auto-repair and inline lint badges.' },
+          { kind: 'NEW', text: 'Added one-click AI Heal & Re-run (/api/repair-sim) to diagnose simulation logs, patch RTL/TB, and re-verify automatically.' },
+          { kind: 'NEW', text: 'Added port bit Toggle Coverage badges to the Logic Analyzer, raised max zoom to 64×, and enabled adaptive axis ticks.' },
+          { kind: 'FIXED', text: 'Reassembled Questa/ModelSim bit-blasted VCD buses, filtered TB task variables, and recognized NEXUSRTL_PASS with trailing notes.' },
+          { kind: 'FIXED', text: 'Restored Liquid Glass settings popup, fixed collapsed sidebar hover shift, prevented Bin label overflow, aligned 48px top bars, and boosted waveform scrollbar visibility.' },
+          { kind: 'IMPROVED', text: 'Added Hero release pill and champagne reticle cursor, removed overlapping X-Ray lens text in the closing banner, and switched default DeepSeek model to deepseek-flash.' },
+        ],
+      },
+      {
+        version: 'v2.6.0',
+        date: 'Dec 2026',
+        badge: 'RELEASE',
         headline: 'Static Checker Hardening · VCD Waveform Pipeline & 3 Surfaces',
         items: [
           { kind: 'NEW', text: 'Field-level IR revision graph enabling surgical per-item undo, dependency-aware linked rollback, and lossless Redo.' },
@@ -386,11 +414,17 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
     const onKey = (e) => {
       if (e.key === 'Escape') setChangelogOpen(false);
     };
-    const prevOverflow = document.body.style.overflow;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    const prevBodyOverscroll = document.body.style.overscrollBehavior;
     document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.overscrollBehavior = 'none';
     window.addEventListener('keydown', onKey);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.overscrollBehavior = prevBodyOverscroll;
       window.removeEventListener('keydown', onKey);
     };
   }, [changelogOpen]);
@@ -1277,6 +1311,19 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
             opacity: Math.max(0.12, 1 - heroParallax * 0.92),
           }}
         >
+        <button
+          type="button"
+          className="lp-release-pill"
+          onClick={() => setChangelogOpen(true)}
+          aria-label={`${t.releasePillVersion} ${t.releasePillText}`}
+        >
+          <span className="lp-release-dot" aria-hidden="true" />
+          <span className="lp-release-ver lp-mono">{t.releasePillVersion}</span>
+          <span className="lp-release-sep" aria-hidden="true" />
+          <span className="lp-release-text">{t.releasePillText}</span>
+          <ArrowRight className="w-3.5 h-3.5 lp-release-arrow" aria-hidden="true" />
+        </button>
+
         <h1
           className="lp-hero-title"
           aria-label="NexusRTL Studio"
@@ -2142,21 +2189,6 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
                 <text x="22" y="152" fill="#ffffff" fontFamily="JetBrains Mono, monospace" fontSize="9.5" fontWeight="600">IVERILOG · PASS 100%</text>
               </g>
             </svg>
-
-            {/* 白圈 X-Ray 光学透视镜内双语反转文字层（中文滑过变英文，英文滑过变中文；底部留空不遮挡按钮） */}
-            <div className="lp-closing-xray-copy">
-              <div className="lp-closing-xray-inner">
-                <div className="lp-closing-xray-text-mask">
-                  <div className="lp-closing-xray-title">
-                    {lang === 'zh' ? i18n.en.closingTitle : i18n.zh.closingTitle}
-                  </div>
-                  <div className="lp-closing-xray-sub">
-                    {lang === 'zh' ? i18n.en.closingDesc : i18n.zh.closingDesc}
-                  </div>
-                </div>
-                <div className="lp-closing-xray-spacer" />
-              </div>
-            </div>
           </div>
 
           <AccountBurn

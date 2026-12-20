@@ -20,17 +20,97 @@ def classify_result(returncode, stdout, stderr):
     if returncode != 0 or failure:
         return {'status': 'error', 'verification_status': 'failed', 'functional_passed': False,
                 'error_detail': f'仿真失败（退出码 {returncode}），请查看仿真日志。'}
-    if re.search(r'^\s*(?:#\s*)?NEXUSRTL_PASS\s*$', log, re.MULTILINE):
+    if re.search(r'\bNEXUSRTL_UNVERIFIED\b', log, re.IGNORECASE):
+        return {'status': 'success', 'verification_status': 'unverified', 'functional_passed': None}
+    if re.search(r'^\s*(?:#\s*)?(?:\[PASS\]\s*)?NEXUSRTL_PASS(?:\b|[:\s—\-].*)$', log, re.MULTILINE):
         return {'status': 'success', 'verification_status': 'passed', 'functional_passed': True}
     return {'status': 'success', 'verification_status': 'unverified', 'functional_passed': None}
 
 
-def run_simulation_process(rtl_code, tb_code, rtl_language='systemverilog'):
+def lint_rtl_code(rtl_code: str, rtl_language: str = 'systemverilog', expected_ports=None) -> dict:
+    """Fast deterministic Post-RTL syntax, port & synthesis-hygiene pre-check (uses iverilog -t null when available)."""
+    code = (rtl_code or '').strip()
+    if not code:
+        return {'checked': True, 'tool': 'builtin', 'passed': False, 'auto_repaired': False,
+                'warnings': '', 'errors': 'RTL 代码为空。'}
+
+    issues = []
+    warnings = []
+    clean = re.sub(r'/\*.*?\*/|//[^\n]*', '', code, flags=re.DOTALL)
+    if not re.search(r'\bmodule\s+[a-zA-Z_][a-zA-Z0-9_$]*', clean):
+        issues.append('缺少合法的 module 声明。')
+    if not re.search(r'\bendmodule\b', clean):
+        issues.append('缺少闭合的 endmodule（代码可能被截断）。')
+
+    begins = len(re.findall(r'\bbegin\b', clean))
+    ends = len(re.findall(r'\bend\b', clean))
+    if begins != ends:
+        issues.append(f'begin/end 数量不匹配（begin={begins}, end={ends}）。')
+
+    is_verilog = str(rtl_language or '').strip().lower() == 'verilog'
+    if is_verilog:
+        sv_kw = re.findall(r'\b(?:always_ff|always_comb|always_latch|typedef\s+enum)\b', clean)
+        if sv_kw:
+            issues.append(f'Verilog-2001 模式下误用了 SystemVerilog 专属关键字: {", ".join(sorted(set(sv_kw)))}。')
+
+    for p in (expected_ports or []):
+        pname = str(p).strip()
+        if pname and not re.search(rf'\b{re.escape(pname)}\b', clean):
+            issues.append(f'缺少 HardwareIR 接口中声明的端口信号: {pname}。')
+
+    tool = 'builtin'
+    if not issues and shutil.which('iverilog'):
+        tool = 'iverilog'
+        dut_file = 'dut.v' if is_verilog else 'dut.sv'
+        std_flag = '-g2005' if is_verilog else '-g2012'
+        try:
+            with tempfile.TemporaryDirectory(prefix='nexusrtl-lint-') as directory:
+                (Path(directory) / dut_file).write_text(code, encoding='utf-8')
+                proc = subprocess.run(
+                    ['iverilog', std_flag, '-Wall', '-t', 'null', dut_file],
+                    cwd=directory, capture_output=True, text=True, errors='replace', timeout=8,
+                )
+                diag = ((proc.stdout or '') + '\n' + (proc.stderr or '')).strip()
+                if proc.returncode != 0:
+                    issues.append(diag or 'iverilog 语法与类型预检未通过。')
+                elif diag:
+                    warnings.append(diag)
+        except (subprocess.TimeoutExpired, OSError):
+            pass
+
+    return {
+        'checked': True,
+        'tool': tool,
+        'passed': len(issues) == 0,
+        'auto_repaired': False,
+        'warnings': '\n'.join(warnings).strip(),
+        'errors': '\n'.join(issues).strip(),
+    }
+
+
+def run_simulation_process(rtl_code, tb_code, rtl_language='systemverilog', preferred_simulator='auto'):
+    has_iverilog = bool(shutil.which('iverilog') and shutil.which('vvp'))
+    has_questa = bool(shutil.which('vlib') and shutil.which('vlog') and (shutil.which('vsim') or shutil.which('questa')))
+    pref = str(preferred_simulator or 'auto').strip().lower()
     simulator = None
-    if shutil.which('iverilog') and shutil.which('vvp'):
-        simulator = 'Icarus Verilog'
-    elif shutil.which('vlib') and shutil.which('vlog') and (shutil.which('vsim') or shutil.which('questa')):
-        simulator = 'Questa/ModelSim'
+    if pref == 'iverilog':
+        if has_iverilog:
+            simulator = 'Icarus Verilog'
+        else:
+            return {'status': 'error', 'verification_status': 'tool_error', 'functional_passed': None,
+                    'error_detail': '当前已指定 Icarus Verilog，但本机/服务器未检测到 iverilog / vvp。'}
+    elif pref in ('questa', 'modelsim'):
+        if has_questa:
+            simulator = 'Questa/ModelSim'
+        else:
+            return {'status': 'error', 'verification_status': 'tool_error', 'functional_passed': None,
+                    'error_detail': '当前已指定 Questa/ModelSim，但本机/服务器未检测到 vlib / vlog / vsim。'}
+    else:
+        # 默认以 Icarus Verilog 为主，未安装时自动回退至 Questa/ModelSim
+        if has_iverilog:
+            simulator = 'Icarus Verilog'
+        elif has_questa:
+            simulator = 'Questa/ModelSim'
     if not simulator:
         return {'status': 'error', 'verification_status': 'tool_error', 'functional_passed': None,
                 'error_detail': '未检测到可运行的 Icarus Verilog 或 Questa/ModelSim。Verilator/VCS 尚未接入运行流程。'}

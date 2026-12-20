@@ -385,6 +385,7 @@ export default function DiagnosticMatrix({
   repairReportsByDefectId = null,
   irFixHistory = [],
   historical = false,
+  rtlGenerated = false,
   roundNumber = null,
   busy = false,
   lang = 'zh',
@@ -488,8 +489,9 @@ export default function DiagnosticMatrix({
       const targetItems = group.items.filter(d => !d.ignored && !repairedIds.has(d.id));
       const itemsToFix = targetItems.length ? targetItems : group.items;
       const groupTitle = group.isGroup ? `${group.ruleKey}（${itemsToFix.length} 项）` : group.primary.title;
-      const ok = await onAdoptFix?.(itemsToFix, explicitSolution, { targetTitle: groupTitle });
-      if (ok !== false) {
+      const res = await onAdoptFix?.(itemsToFix, explicitSolution, { targetTitle: groupTitle });
+      const ok = typeof res === 'object' && res !== null ? res.ok !== false : res !== false;
+      if (ok) {
         setPopoverState(null);
         setStaged(prev => {
           const next = { ...prev };
@@ -497,7 +499,8 @@ export default function DiagnosticMatrix({
           return next;
         });
       } else {
-        setFixError(copy('该项修复请求未成功，已保留你的选择，请直接重试。', 'Repair failed. Your selection was preserved — please retry.'));
+        const detail = typeof res === 'object' && res?.error ? `（${res.error}）` : '';
+        setFixError(copy(`该项修复请求未成功${detail}，已保留你的选择，请直接重试。`, `Repair failed${detail}. Your selection was preserved — please retry.`));
       }
     } finally {
       setRepairingKey(null);
@@ -519,11 +522,13 @@ export default function DiagnosticMatrix({
     setCommitting(true);
     setFixError('');
     try {
-      const ok = await onCommitDecisions?.(decisions);
-      if (ok !== false) {
+      const res = await onCommitDecisions?.(decisions);
+      const ok = typeof res === 'object' && res !== null ? res.ok !== false : res !== false;
+      if (ok) {
         setStaged({});
       } else {
-        setFixError(copy('批量修复请求未成功，已保留你已选的方案，请直接重试。', 'Batch repair failed. Your selected options were kept — please retry.'));
+        const detail = typeof res === 'object' && res?.error ? `（${res.error}）` : '';
+        setFixError(copy(`批量修复请求未成功${detail}，已保留你已选的方案，请直接重试。`, `Batch repair failed${detail}. Your selected options were kept — please retry.`));
       }
     } finally {
       setCommitting(false);
@@ -660,7 +665,7 @@ export default function DiagnosticMatrix({
             || (group.isGroup ? '' : repairReport?.appliedSolution)
             || '';
 
-          const undoPlan = !historical && canInspectRepair && onUndoFix && typeof repairReport?.revision === 'number'
+          const undoPlan = !historical && !rtlGenerated && canInspectRepair && onUndoFix && typeof repairReport?.revision === 'number'
             ? planLinkedUndo(irFixHistory, repairReport.revision)
             : null;
           const canUndoThisRow = Boolean(undoPlan?.entries?.length);
@@ -1021,7 +1026,10 @@ export default function DiagnosticMatrix({
                           key={idx}
                           type="button"
                           disabled={busy || historical}
-                          onClick={() => toggleOption(defect.id, opt, multiSelect, acceptAllOption)}
+                          onClick={e => {
+                            e.currentTarget.blur();
+                            toggleOption(defect.id, opt, multiSelect, acceptAllOption);
+                          }}
                           className={`dm-pill ${active ? 'is-selected' : ''}`}
                           title={multiSelect && idx > 0 ? copy('支持多选，可勾选多个默认项一起确认', 'Multi-select supported') : undefined}
                         >

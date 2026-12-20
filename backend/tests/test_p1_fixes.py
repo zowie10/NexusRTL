@@ -170,6 +170,107 @@ b0011 "
             blocked = run_simulation_process(rtl, 'module tb; initial $system("echo hi"); endmodule')
         self.assertEqual(blocked["verification_status"], "invalid_input")
 
+    def test_questa_bit_blasted_vcd_reassembly_and_tb_task_filtering(self):
+        from simulation import classify_result
+        vcd = """$scope module tb_adder_4b $end
+$var reg 4 ! a [3:0] $end
+$var reg 4 " b [3:0] $end
+$var wire 1 # sum [3] $end
+$var wire 1 $ sum [2] $end
+$var wire 1 % sum [1] $end
+$var wire 1 & sum [0] $end
+$scope task check_case $end
+$var reg 4 ' ta [3:0] $end
+$var reg 4 ( tb [3:0] $end
+$var reg 4 ) te [3:0] $end
+$upscope $end
+$upscope $end
+$enddefinitions $end
+#0
+b0000 !
+b0000 "
+0#
+0$
+0%
+0&
+bx '
+bx (
+bx )
+#1000
+b1111 !
+b1111 "
+1#
+1$
+1%
+0&
+b1111 '
+b1111 (
+b1110 )
+"""
+        wf = main._build_structured_waveform(vcd, preferred_names=["a", "b", "sum"])
+        self.assertEqual([s["name"] for s in wf["signals"]], ["a", "b", "sum"])
+        sum_sig = wf["signals"][2]
+        self.assertEqual(sum_sig["width"], 4)
+        self.assertEqual(sum_sig["points"], [{"t": 0, "v": 0}, {"t": 1000, "v": 14}])
+        self.assertEqual(wf["coverage"]["total_bits"], 12)
+        self.assertEqual(wf["coverage"]["toggled_bits"], 11)  # a[3:0]=4, b[3:0]=4, sum[3:1]=3 (sum[0] stayed 0)
+        self.assertTrue(classify_result(0, "# NEXUSRTL_PASS: 16/16 checks ok\n", "")["functional_passed"])
+
+    def test_post_rtl_lint_and_repair_sim_endpoint(self):
+        from simulation import lint_rtl_code
+        from fastapi.testclient import TestClient
+
+        bad_v2001 = "module m(input a, output logic y); always_comb y = a; endmodule"
+        res_bad = lint_rtl_code(bad_v2001, rtl_language="verilog", expected_ports=["a", "y", "missing_p"])
+        self.assertFalse(res_bad["passed"])
+        self.assertIn("always_comb", res_bad["errors"])
+        self.assertIn("missing_p", res_bad["errors"])
+
+        good_v2001 = "module m(input a, output y); assign y = a; endmodule"
+        res_ok = lint_rtl_code(good_v2001, rtl_language="verilog", expected_ports=["a", "y"])
+        self.assertTrue(res_ok["passed"])
+
+        class FakeMsg:
+            content = (
+                "<<<SUMMARY>>>\n补充了 NEXUSRTL_PASS 自检标记并修正输出表达式\n"
+                "<<<RTL>>>\n```verilog\nmodule m(input a, output y); assign y = a; endmodule\n```\n"
+                "<<<TB>>>\n```verilog\nmodule tb; initial begin $display(\"NEXUSRTL_PASS\"); $finish; end endmodule\n```"
+            )
+
+        class FakeChoice:
+            message = FakeMsg()
+
+        class FakeResp:
+            choices = [FakeChoice()]
+
+        class FakeCompletions:
+            @staticmethod
+            def create(**kwargs):
+                return FakeResp()
+
+        class FakeClient:
+            chat = type("C", (), {"completions": FakeCompletions()})()
+
+        with patch.object(main, "_make_client", return_value=FakeClient()):
+            with TestClient(main.app) as api:
+                r = api.post("/api/repair-sim", json={
+                    "api_url": "https://example.invalid/v1",
+                    "api_key": "sk-test",
+                    "model_name": "deepseek-flash",
+                    "ir": {"module_name": "m", "interface_def": [{"name": "a", "direction": "input", "bit_width": 1}, {"name": "y", "direction": "output", "bit_width": 1}]},
+                    "rtl_code": "module m(input a, output y); assign y = ~a; endmodule",
+                    "tb_code": "module tb; initial $finish; endmodule",
+                    "rtl_language": "verilog",
+                    "sim_output": "NEXUSRTL_FAIL: mismatch",
+                    "verification_status": "failed",
+                })
+                body = r.json()
+                self.assertEqual(body["status"], "success")
+                self.assertTrue(body["rtl_changed"])
+                self.assertTrue(body["tb_changed"])
+                self.assertTrue(body["rtl_lint"]["passed"])
+                self.assertIn("NEXUSRTL_PASS", body["tb_code"])
+
 
 if __name__ == "__main__":
     unittest.main()

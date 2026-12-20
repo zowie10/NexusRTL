@@ -21,7 +21,7 @@ def server_llm_info() -> dict[str, Any]:
     return {
         'configured': configured,
         'provider_name': (os.getenv('NEXUSRTL_PROVIDER_NAME', '云端默认模型') or '云端默认模型').strip(),
-        'model_name': (os.getenv('NEXUSRTL_MODEL_NAME', 'deepseek-chat') or 'deepseek-chat').strip(),
+        'model_name': (os.getenv('NEXUSRTL_MODEL_NAME', 'deepseek-flash') or 'deepseek-flash').strip(),
         'api_protocol': protocol,
     }
 

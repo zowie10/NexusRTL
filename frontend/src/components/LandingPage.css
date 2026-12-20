@@ -100,21 +100,23 @@
 }
 
 .lp-cursor-core {
-  width: 6px;
-  height: 6px;
-  margin-left: -3px;
-  margin-top: -3px;
+  width: 5px;
+  height: 5px;
+  margin-left: -2.5px;
+  margin-top: -2.5px;
   border-radius: 9999px;
-  background: #ffffff;
-  mix-blend-mode: difference;
-  transition: width 220ms var(--lp-ease), height 220ms var(--lp-ease), margin 220ms var(--lp-ease), opacity 200ms ease;
+  background: rgba(176, 125, 54, 0.72);
+  mix-blend-mode: normal;
+  transition: width 220ms var(--lp-ease), height 220ms var(--lp-ease), margin 220ms var(--lp-ease), opacity 200ms ease, background-color 200ms ease;
 }
 
 .lp-cursor-core.is-action {
-  width: 10px;
-  height: 10px;
-  margin-left: -5px;
-  margin-top: -5px;
+  width: 9px;
+  height: 9px;
+  margin-left: -4.5px;
+  margin-top: -4.5px;
+  background: #ffffff;
+  mix-blend-mode: difference;
 }
 
 .lp-cursor-core.is-card {
@@ -144,7 +146,7 @@
   margin-left: -14px;
   margin-top: -14px;
   border-radius: 9999px;
-  border: 1px solid rgba(20, 20, 19, 0.28);
+  border: 1px solid rgba(176, 125, 54, 0.28);
   background: transparent;
   transition:
     width 280ms var(--lp-ease),
@@ -708,14 +710,14 @@
   align-items: center;
   justify-content: center;
   height: 48px;
-  padding: 1.5px;
+  padding: 1.25px;
   border-radius: 9999px;
   background: #141413;
   color: #ffffff;
   font-size: 14.5px;
   font-weight: 600;
   letter-spacing: -0.01em;
-  box-shadow: 0 10px 28px -8px rgba(20, 20, 19, 0.38);
+  box-shadow: 0 10px 26px -10px rgba(20, 20, 19, 0.36);
   transition: box-shadow 320ms var(--lp-ease), transform 240ms var(--lp-ease);
 }
 
@@ -726,14 +728,14 @@
   background: conic-gradient(
     from 0deg,
     transparent 0deg,
-    rgba(255, 255, 255, 0.14) 55deg,
-    rgba(56, 189, 248, 0.85) 95deg,
-    rgba(255, 255, 255, 0.92) 115deg,
-    rgba(217, 119, 6, 0.65) 140deg,
-    transparent 200deg
+    rgba(255, 255, 255, 0.16) 55deg,
+    rgba(212, 169, 98, 0.65) 105deg,
+    rgba(255, 255, 255, 0.88) 125deg,
+    rgba(56, 189, 248, 0.55) 155deg,
+    transparent 210deg
   );
-  animation: lp-spin-sheen 4.4s linear infinite;
-  opacity: 0.72;
+  animation: lp-spin-sheen 5.2s linear infinite;
+  opacity: 0.58;
   transition: opacity 280ms ease;
 }
 
@@ -2170,14 +2172,7 @@
 }
 
 .lp-closing-xray-backdrop {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 138px;
-  z-index: 0;
-  background: linear-gradient(150deg, #111112 0%, #19191b 52%, #0e0e10 100%);
-  pointer-events: none;
+  display: none;
 }
 
 .lp-closing-xray-svg {
@@ -3115,6 +3110,7 @@
   background: rgba(15, 23, 42, 0.38);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
+  overscroll-behavior: contain;
   animation: lp-fade-in 180ms ease-out;
 }
 @keyframes lp-fade-in {
@@ -3213,6 +3209,7 @@
 .lp-changelog-body {
   padding: 18px 22px 24px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 14px;

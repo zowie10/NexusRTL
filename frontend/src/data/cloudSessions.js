@@ -41,7 +41,7 @@ export async function fetchServerCapabilities(apiUrl) {
       ? {
           configured: true,
           providerName: data.server_llm.provider_name || '云端默认模型',
-          modelName: data.server_llm.model_name || 'deepseek-chat',
+          modelName: data.server_llm.model_name || 'deepseek-flash',
           apiProtocol: data.server_llm.api_protocol || 'chat_completions',
         }
       : { configured: false },
@@ -50,7 +50,7 @@ export async function fetchServerCapabilities(apiUrl) {
 
 export function buildServerDefaultProvider(serverLlm) {
   if (!serverLlm?.configured) return null;
-  const model = serverLlm.modelName || 'deepseek-chat';
+  const model = serverLlm.modelName || 'deepseek-flash';
   return {
     id: SERVER_DEFAULT_PROVIDER_ID,
     name: serverLlm.providerName || '云端默认模型',

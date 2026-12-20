@@ -13,6 +13,7 @@ export const DEFAULT_WORKSPACE_PREFS = Object.freeze({
   autoOpenIr: true,
   waveformRadix: 'hex', // 'hex' | 'dec' | 'bin'
   simStandard: 'auto', // 'auto' | 'sv2012' | 'v2005'
+  preferredSimulator: 'auto', // 'auto' | 'iverilog' | 'questa'
   autoExpandWave: true,
 });
 
@@ -28,6 +29,7 @@ function sanitizePrefs(raw) {
     autoOpenIr: typeof src.autoOpenIr === 'boolean' ? src.autoOpenIr : DEFAULT_WORKSPACE_PREFS.autoOpenIr,
     waveformRadix: ['hex', 'dec', 'bin'].includes(src.waveformRadix) ? src.waveformRadix : DEFAULT_WORKSPACE_PREFS.waveformRadix,
     simStandard: ['auto', 'sv2012', 'v2005'].includes(src.simStandard) ? src.simStandard : DEFAULT_WORKSPACE_PREFS.simStandard,
+    preferredSimulator: ['auto', 'iverilog', 'questa'].includes(src.preferredSimulator) ? src.preferredSimulator : DEFAULT_WORKSPACE_PREFS.preferredSimulator,
     autoExpandWave: typeof src.autoExpandWave === 'boolean' ? src.autoExpandWave : DEFAULT_WORKSPACE_PREFS.autoExpandWave,
   };
 }

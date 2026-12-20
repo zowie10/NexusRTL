@@ -1,18 +1,27 @@
-import { useMemo, useRef, useState } from 'react';
-import { Activity, CheckCircle2, AlertTriangle, ChevronDown, Terminal, ZoomIn, ZoomOut, RotateCcw, Info } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Activity, CheckCircle2, AlertTriangle, ChevronDown, Terminal, ZoomIn, ZoomOut, RotateCcw, Info, Sparkles } from 'lucide-react';
 import { workspaceCopy } from './workspaceCopy.js';
+import { useWorkspacePrefs, updateWorkspacePrefs } from '../lib/workspacePrefs.js';
 
 const ROW_COLORS = ['#38bdf8', '#34d399', '#f59e0b', '#a78bfa', '#fb7185', '#22d3ee', '#facc15', '#60a5fa'];
-const ZOOM_STEPS = [1, 1.5, 2, 3, 4, 6, 8, 12, 16];
+const ZOOM_STEPS = [1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64];
 
-function formatBusVal(v, width = 1) {
+export function formatBusVal(v, width = 1, radix = 'hex') {
   if (v === 'x' || v === 'X') return 'X';
   if (v === 'z' || v === 'Z') return 'Z';
   const n = Number(v);
   if (Number.isFinite(n)) {
     const intVal = Math.trunc(n);
     if (width <= 1) return String(intVal);
-    return intVal <= 9 ? String(intVal) : `0x${intVal.toString(16).toUpperCase()}`;
+    if (radix === 'dec') return String(intVal);
+    if (radix === 'bin') {
+      const unsigned = intVal < 0 ? (intVal >>> 0) : intVal;
+      const bits = unsigned.toString(2);
+      const padded = width > 1 && width <= 16 ? bits.padStart(width, '0') : bits;
+      return `0b${padded}`;
+    }
+    const unsigned = intVal < 0 ? (intVal >>> 0) : intVal;
+    return `0x${unsigned.toString(16).toUpperCase()}`;
   }
   return String(v);
 }
@@ -30,11 +39,16 @@ export default function LogicAnalyzerWaveform({
   verificationStatus = '',
   moduleName = '',
   lang = 'zh',
+  onRepairSim = null,
+  busy = false,
 }) {
   const copy = workspaceCopy(lang);
+  const prefs = useWorkspacePrefs();
+  const radix = prefs.waveformRadix || 'hex';
   const scrollRef = useRef(null);
   const [zoom, setZoom] = useState(1);
   const [hoverTime, setHoverTime] = useState(null);
+  const [waveOpen, setWaveOpen] = useState(prefs.autoExpandWave !== false);
   const [logOpen, setLogOpen] = useState(!waveformData && !waveformUrl);
 
   const signals = waveformData?.signals || [];
@@ -45,7 +59,7 @@ export default function LogicAnalyzerWaveform({
     if (verificationStatus === 'passed') return 'passed';
     if (['failed', 'compile_error', 'timeout', 'tool_error', 'invalid_input'].includes(verificationStatus)) return 'failed';
     if (verificationStatus === 'unverified') return 'unverified';
-    if (/^\s*(?:#\s*)?NEXUSRTL_PASS\s*$/m.test(simOutput || '')) return 'passed';
+    if (/^\s*(?:#\s*)?(?:\[PASS\]\s*)?NEXUSRTL_PASS(?:\b|[:\s—-].*)$/m.test(simOutput || '')) return 'passed';
     if (/\bNEXUSRTL_FAIL\b|\*\*\s*(?:Error|Fatal)\b|^\s*#?\s*(?:FATAL|ERROR)\s*:/im.test(simOutput || '')) return 'failed';
     return 'unverified';
   }, [verificationStatus, simOutput]);
@@ -55,18 +69,38 @@ export default function LogicAnalyzerWaveform({
   const rowH = 34;
   const padY = 6;
 
-  const zoomIn = () => {
+  const zoomIn = useCallback(() => {
     setZoom(z => {
       const next = ZOOM_STEPS.find(s => s > z + 0.01);
       return next || ZOOM_STEPS[ZOOM_STEPS.length - 1];
     });
-  };
-  const zoomOut = () => {
+  }, []);
+  const zoomOut = useCallback(() => {
     setZoom(z => {
       const prev = [...ZOOM_STEPS].reverse().find(s => s < z - 0.01);
       return prev || ZOOM_STEPS[0];
     });
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!signals.length || !waveOpen) return undefined;
+    const onKeyDown = e => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const activeEl = document.activeElement;
+      const tag = activeEl?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || activeEl?.isContentEditable) return;
+      if (document.querySelector('dialog:modal')) return;
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        zoomIn();
+      } else if (e.key === '-' || e.key === '_') {
+        e.preventDefault();
+        zoomOut();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [signals.length, waveOpen, zoomIn, zoomOut]);
 
   const readoutValues = useMemo(() => {
     if (hoverTime === null || !signals.length) return {};
@@ -77,14 +111,14 @@ export default function LogicAnalyzerWaveform({
         if (pt.t <= hoverTime) val = pt.v;
         else break;
       }
-      out[sig.name] = formatBusVal(val, sig.width);
+      out[sig.name] = formatBusVal(val, sig.width, radix);
     }
     return out;
-  }, [hoverTime, signals]);
+  }, [hoverTime, signals, radix]);
 
   if (!signals.length && !waveformUrl && !simOutput) return null;
 
-  const tickCount = Math.min(24, Math.max(4, Math.round(5 * zoom)));
+  const tickCount = Math.max(4, Math.min(240, Math.round(svgWidth / 110)));
 
   return (
     <div className="rounded-2xl border border-slate-800 bg-[#0b101b] text-slate-200 shadow-lg overflow-hidden my-1 w-full">
@@ -98,12 +132,35 @@ export default function LogicAnalyzerWaveform({
           {moduleName && (
             <span className="font-mono text-[11px] text-slate-400 truncate">· {moduleName}</span>
           )}
+          {waveformData?.coverage?.total_bits > 0 && (
+            <span
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-mono text-[10px] border border-emerald-500/25 bg-emerald-500/10 text-emerald-300 shrink-0"
+              title={copy(
+                `端口比特翻转率 ${waveformData.coverage.toggle_pct}%（${waveformData.coverage.toggled_bits}/${waveformData.coverage.total_bits} bit 已双态翻转 · 共 ${waveformData.coverage.transitions} 次信号跳变）`,
+                `Toggle coverage ${waveformData.coverage.toggle_pct}% (${waveformData.coverage.toggled_bits}/${waveformData.coverage.total_bits} bits toggled · ${waveformData.coverage.transitions} transitions)`,
+              )}
+            >
+              <span>{copy(`翻转 ${waveformData.coverage.toggle_pct}%`, `Toggle ${waveformData.coverage.toggle_pct}%`)}</span>
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
+          {verdict !== 'passed' && typeof onRepairSim === 'function' && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onRepairSim}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/35 transition-colors disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
+              title={copy('基于仿真/编译报错日志，由 AI 自动修复 RTL 或 Testbench 并重跑验证', 'Automatically heal RTL/Testbench from simulation log and re-run verification')}
+            >
+              <Sparkles className="w-3 h-3 text-sky-300" />
+              <span>{copy('AI 自愈重跑', 'AI Heal & Re-run')}</span>
+            </button>
+          )}
           {signals.length > 0 && (
             <>
               <span
-                className={`font-mono tabular-nums text-[11px] w-[92px] text-center px-2 py-0.5 rounded-full border transition-opacity ${
+                className={`font-mono tabular-nums text-[11px] min-w-[92px] text-center px-2 py-0.5 rounded-full border transition-opacity whitespace-nowrap ${
                   hoverTime !== null
                     ? 'text-sky-300 bg-sky-500/10 border-sky-500/25 opacity-100'
                     : 'text-slate-500 bg-slate-900/50 border-slate-800/80 opacity-60'
@@ -111,6 +168,27 @@ export default function LogicAnalyzerWaveform({
               >
                 {hoverTime !== null ? `t = ${hoverTime}` : 't = —'}
               </span>
+              <div className="inline-flex items-center rounded-lg border border-slate-700/80 bg-slate-900/80 p-0.5 shrink-0" role="group" aria-label={copy('总线进制', 'Bus radix')}>
+                {[
+                  { id: 'hex', label: 'Hex' },
+                  { id: 'dec', label: 'Dec' },
+                  { id: 'bin', label: 'Bin' },
+                ].map(opt => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => updateWorkspacePrefs({ waveformRadix: opt.id })}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono transition-colors ${
+                      radix === opt.id
+                        ? 'bg-sky-500/25 text-sky-200 font-semibold'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                    title={copy(`切换为 ${opt.label}`, `Switch to ${opt.label}`)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
               <div className="inline-flex items-center gap-0.5 rounded-lg border border-slate-700/80 bg-slate-900/80 px-1 py-0.5 shrink-0">
                 <button
                   type="button"
@@ -169,9 +247,21 @@ export default function LogicAnalyzerWaveform({
 
       {/* Interactive Zoomable SVG Logic Analyzer Waveform */}
       {signals.length > 0 ? (
+        !waveOpen ? (
+          <div className="px-3.5 py-2.5 flex items-center justify-between text-xs text-slate-400">
+            <span>{copy(`已采集 ${signals.length} 路信号波形`, `${signals.length} signal tracks captured`)}</span>
+            <button
+              type="button"
+              onClick={() => setWaveOpen(true)}
+              className="px-2.5 py-1 rounded-md border border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-700 transition-colors"
+            >
+              {copy('展开波形图', 'Expand waveform')}
+            </button>
+          </div>
+        ) : (
         <div className="px-3.5 py-3 flex gap-3 min-w-0">
           {/* Fixed signal names + live cursor readout column */}
-          <div className="flex flex-col shrink-0 w-28 pt-1">
+          <div className={`flex flex-col shrink-0 pt-1 transition-[width] duration-150 ${radix === 'bin' && hoverTime !== null ? 'w-44' : 'w-32'}`}>
             {signals.map((sig, idx) => (
               <div
                 key={sig.name}
@@ -195,7 +285,7 @@ export default function LogicAnalyzerWaveform({
           {/* Horizontally scrollable zoomable wave tracks */}
           <div
             ref={scrollRef}
-            className="flex-1 min-w-0 overflow-x-auto pb-1"
+            className="la-wave-scroll flex-1 min-w-0 overflow-x-auto pb-2"
             onWheel={e => {
               if (!e.ctrlKey && !e.altKey) return;
               e.preventDefault();
@@ -303,10 +393,22 @@ export default function LogicAnalyzerWaveform({
                       // Multi-bit bus hex diamond block
                       const slant = Math.min(4.5, segW / 3);
                       const d = `M ${x1} ${yMid} L ${x1 + slant} ${yTop} L ${x2 - slant} ${yTop} L ${x2} ${yMid} L ${x2 - slant} ${yBot} L ${x1 + slant} ${yBot} Z`;
+                      const fullLabel = formatBusVal(pt.v, sig.width, radix);
+                      const innerW = segW - slant * 2 - 4;
+                      const charW = 5.9;
+                      let displayLabel = '';
+                      if (fullLabel.length * charW <= innerW) {
+                        displayLabel = fullLabel;
+                      } else if (radix === 'bin' && fullLabel.startsWith('0b')) {
+                        const bare = fullLabel.slice(2);
+                        if (bare.length * charW <= innerW) displayLabel = bare;
+                      }
                       return (
                         <g key={pIdx}>
-                          <path d={d} fill={`${color}18`} stroke={color} strokeWidth="1.25" />
-                          {segW > 26 && (
+                          <path d={d} fill={`${color}18`} stroke={color} strokeWidth="1.25">
+                            <title>{`${sig.name} = ${fullLabel} @ t=${tStart}`}</title>
+                          </path>
+                          {displayLabel && (
                             <text
                               x={x1 + segW / 2}
                               y={yMid + 3.5}
@@ -314,8 +416,9 @@ export default function LogicAnalyzerWaveform({
                               fill={color}
                               fontSize="9.5"
                               fontFamily="monospace"
+                              pointerEvents="none"
                             >
-                              {formatBusVal(pt.v, sig.width)}
+                              {displayLabel}
                             </text>
                           )}
                         </g>
@@ -340,6 +443,7 @@ export default function LogicAnalyzerWaveform({
             </svg>
           </div>
         </div>
+        )
       ) : waveformUrl ? (
         <div className="p-3 bg-[#0b101b]">
           <img src={waveformUrl} alt={copy('仿真波形图', 'Simulation waveform')} className="w-full rounded-lg border border-slate-800" />

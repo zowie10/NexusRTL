@@ -448,7 +448,7 @@ class StaticChecker:
         # notes 说"回绕"但约束不是 wrap
         if "回绕" in notes and overflow != "wrap":
             suggestions = (
-                ["删除 notes 中'回绕'声明并追加 '📌 用户已确认溢出行为：饱和截断'", "统一为 'wrap' 并更新 constraints"]
+                ["删除 notes 中'回绕'声明并追加 '• 用户已确认溢出行为：饱和截断'", "统一为 'wrap' 并更新 constraints"]
                 if overflow == "saturate"
                 else [f"统一为 '{overflow}' 并更新 notes", "统一为 'wrap' 并更新 constraints"]
             )

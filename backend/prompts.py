@@ -81,7 +81,7 @@ AUTO_FIX_SYSTEM = """你是一位资深的数字电路设计专家。你会收�
 - **握手条件不完整 / Valid/Ready 握手**：将单边信号条件补全为标准握手 `valid && ready`。如 `dout_ready` → `dout_valid && dout_ready`；`din_valid` → `din_valid && din_ready`。
 - **signed 属性缺失**：constraints.arithmetic_type=signed 但信号缺 signed=true，为对应数据信号补 `"signed": true`。
 - **FSM 不完整**：有转移边但无 fsm_states，从 transitions 中提取所有 from_state/to_state 名补充 fsm_states 列表。
-- **溢出行为错误**：若需求含"饱和/saturate"但 constraints.overflow_handling 为 "wrap"，必须改为 "saturate"。同时：①在 data_path_logic 中补饱和截断逻辑（三目运算符，如 overflow_cond ? (sign?MIN:MAX) : raw）；②在 notes 中追加 "📌 用户已确认溢出行为：饱和截断"；③删除 notes 中冲突的 "⚠️ 未指定溢出，默认回绕"。
+- **溢出行为错误**：若需求含"饱和/saturate"但 constraints.overflow_handling 为 "wrap"，必须改为 "saturate"。同时：①在 data_path_logic 中补饱和截断逻辑（三目运算符，如 overflow_cond ? (sign?MIN:MAX) : raw）；②在 notes 中追加 "• 用户已确认溢出行为：饱和截断"；③删除 notes 中冲突的 "⚠️ 未指定溢出，默认回绕"。
 - **信号缺少 signed 属性**：需求含"有符号/signed"时，对应的 din/dout 信号必须加 "signed": true。
 - **FSM 握手条件不完整**：output 跳转回 IDLE 的条件仅写了单边信号（如 dout_ready），必须补全为标准握手 "dout_valid && dout_ready"。
 - **trigger_condition 拓扑错误**：累加器/计数器/寄存器类信号被标为"组合逻辑"，改为 "posedge clk or negedge rst_n"。
@@ -103,8 +103,8 @@ AUTO_FIX_SYSTEM = """你是一位资深的数字电路设计专家。你会收�
 ### 1. notes 字段保留与转换规则（双标记机制）
 - **严禁**将 "⚠️ 未指定..." 批量改写为普通陈述句！
 - 若本次修复**未涉及**用户对该参数的补充输入，必须严格**原样保留** "⚠️ 未指定<参数>，默认<值>" 格式。
-- **仅当**用户在澄清环节**明确回答了**某个参数，才可将对应的 "⚠️" 替换为 "📌 用户已确认：<参数值>"。
-- **特别重要**：当用户选择的修复建议是"接受默认：X 并确认"或"全盘接受所有默认值并确认"时，必须将 ⚠️ 转换为 📌 用户已确认。
+- **仅当**用户在澄清环节**明确回答了**某个参数，才可将对应的 "⚠️" 替换为 "• 用户已确认：<参数值>"。
+- **特别重要**：当用户选择的修复建议是"接受默认：X 并确认"或"全盘接受所有默认值并确认"时，必须将 ⚠️ 转换为 • 用户已确认。
 - 未确认项与已确认项可以在 notes 中并存，用分号分隔。
 
 ### 2. 字段格式硬性校验（统一使用 snake_case 键名）
@@ -113,7 +113,7 @@ AUTO_FIX_SYSTEM = """你是一位资深的数字电路设计专家。你会收�
 
 ### 3. 理想流转状态示例
 - 初始提取 IR → notes: "⚠️ 未指定复位方式，默认异步低电平"
-- 澄清环节（用户说"对，就用异步"）→ notes: "📌 用户已确认复位方式：异步低电平；⚠️ 未指定时钟频率，默认 50MHz"
+- 澄清环节（用户说"对，就用异步"）→ notes: "• 用户已确认复位方式：异步低电平；⚠️ 未指定时钟频率，默认 50MHz"
 - 澄清环节（用户未回应复位方式，仅修复了语法）→ notes: "⚠️ 未指定复位方式，默认异步低电平；⚠️ 未指定时钟频率，默认 50MHz"（原样保留）"""
 
 

@@ -6,6 +6,7 @@ import { generationId, saveBundle } from '../data/sessionStorage';
 import { createSessionRuntimeStore } from './sessionRuntime.js';
 import { consumeRTLStream } from './rtlStream.js';
 import { loadProviders, persistProviders, upsertProvider, selectProvider, deleteProvider } from '../data/providers.js';
+import { getWorkspacePrefs } from '../lib/workspacePrefs.js';
 import {
   fetchServerCapabilities,
   buildServerDefaultProvider,
@@ -542,9 +543,10 @@ export function NexusProvider({ children }) {
     } finally { endRequest(); }
   }, [state, addMessage, beginDesignRequest, endRequest, updateMessage, dispatch, sessionFetch, isSessionCurrent]);
 
-  // 撤销自动修复（支持按单条 revision 精准撤回，自动联动撤回关联修改）
+  // 撤销自动修复（支持按单条 revision 精准撤回，自动联动撤回关联修改；生成 RTL 后禁止撤回）
   const undoFix = useCallback((targetRevision) => {
     const live = stateRef.current;
+    if (live?.hasGeneratedRTL || live?.rtlCode) return;
     if (typeof targetRevision === 'number') {
       const hasTarget = (live?.irFixHistory || []).some(e => !e.undone && e.revision === targetRevision);
       if (!hasTarget) return;
@@ -556,9 +558,19 @@ export function NexusProvider({ children }) {
     dispatch({ type: ActionTypes.RESTORE_IR_SNAPSHOT });
   }, [stateRef, dispatch]);
 
-  // 恢复撤回（Redo）
+  // 一键撤回本轮全部修复（回到修复前状态；生成 RTL 后禁止撤回）
+  const undoAllFixes = useCallback(() => {
+    const live = stateRef.current;
+    if (live?.hasGeneratedRTL || live?.rtlCode) return;
+    const hasActiveHistory = (live?.irFixHistory || []).some(e => !e.undone);
+    if (!hasActiveHistory && !live?.irSnapshotBeforeFix) return;
+    dispatch({ type: ActionTypes.UNDO_ALL_IR_FIXES });
+  }, [stateRef, dispatch]);
+
+  // 恢复撤回（Redo；生成 RTL 后禁止）
   const redoFix = useCallback(() => {
     const live = stateRef.current;
+    if (live?.hasGeneratedRTL || live?.rtlCode) return;
     if (!(live?.irRedoStack || []).length) return;
     dispatch({ type: ActionTypes.REDO_IR_FIX });
   }, [stateRef, dispatch]);
@@ -633,7 +645,13 @@ export function NexusProvider({ children }) {
         if (chunk.done && !streamFailed && chunk.rtl_code) {
           dispatch({ type: ActionTypes.SET_RTL_CODE, revision, payload: chunk.rtl_code });
           dispatch({ type: ActionTypes.SET_HAS_GENERATED_RTL, revision, payload: true });
-          updateMessage(eventId, revision, { status: 'complete', content: 'RTL 代码已生成', code: chunk.rtl_code });
+          const lint = chunk.rtl_lint || null;
+          const lintText = lint?.auto_repaired
+            ? 'RTL 代码已生成（已完成预检并自动纠错）'
+            : lint?.passed
+              ? 'RTL 代码已生成（已通过语法与接口预检）'
+              : 'RTL 代码已生成';
+          updateMessage(eventId, revision, { status: 'complete', content: lintText, code: chunk.rtl_code, rtlLint: lint });
         }
         if (chunk.error) updateMessage(eventId, revision, { status: 'error', content: `生成出错: ${chunk.error}` });
       });
@@ -847,6 +865,166 @@ export function NexusProvider({ children }) {
     dispatch({ type: ActionTypes.SET_PROCESSING, payload: false });
   }, [state, addMessage, getAuthHeaders, dispatch, beginDesignRequest, endRequest, sessionFetch, isSessionCurrent]);
 
+  const executeSim = useCallback(async ({ overrideRtl, overrideTb, autoTriggered = false } = {}) => {
+    const activeTb = overrideTb ?? stateRef.current.tbCode;
+    const activeRtl = overrideRtl ?? stateRef.current.rtlCode;
+    if (!activeTb || !beginDesignRequest()) return;
+    const live = stateRef.current;
+    const revision = live.irRevision;
+    const latestMsg = live.messages.filter(message => (message.kind === 'tb' || message.kind === 'rtl') && message.revision === revision && message.status === 'complete' && message.rtlLanguage).at(-1);
+    const simPrefs = getWorkspacePrefs();
+    const baseRtlLanguage = latestMsg?.rtlLanguage || live.workspaceUI?.rtlLanguage || 'verilog';
+    const rtlLanguage = simPrefs.simStandard === 'sv2012'
+      ? 'systemverilog'
+      : simPrefs.simStandard === 'v2005'
+        ? 'verilog'
+        : baseRtlLanguage;
+    const preferredSimulator = simPrefs.preferredSimulator || 'auto';
+    const langLabel = rtlLanguage === 'systemverilog' ? 'SystemVerilog' : 'Verilog-2001';
+    dispatch({ type: 'SET_SIM_RUNNING', payload: true });
+    if (!autoTriggered) {
+      addMessage('user', `请运行仿真（${langLabel}）`, { uiAction: 'run-sim', rtlLanguage });
+    }
+    const eventId = addMessage('assistant', autoTriggered ? `正在重跑自愈验证仿真（${langLabel}）…` : `正在运行仿真（${langLabel}）…`, {
+      kind: 'sim',
+      revision,
+      rtlLanguage,
+      status: 'pending',
+    });
+    dispatch({ type: 'SET_SIM_OUTPUT', revision, payload: '' });
+    dispatch({ type: 'SET_WAVEFORM', revision, payload: '' });
+    dispatch({ type: 'SET_WAVEFORM_DATA', revision, payload: null });
+    try {
+      const backendIR = frontendToBackendIR(stateRef.current);
+      const res = await sessionFetch(`${stateRef.current.apiUrl}/run-simulation`, {
+        method: 'POST', headers: getAuthHeaders(),
+        body: JSON.stringify({ api_url: stateRef.current.llmApiUrl, api_key: stateRef.current.llmApiKey, model_name: stateRef.current.llmModelName, api_protocol: stateRef.current.llmApiProtocol, ir: backendIR, rtl_code: activeRtl, tb_code: activeTb, rtl_language: rtlLanguage, preferred_simulator: preferredSimulator }),
+      });
+      const data = await res.json();
+      const curRev = stateRef.current.irRevision;
+      const simOut = data.sim_output || data.error_detail || '';
+      dispatch({ type: 'SET_SIM_OUTPUT', revision: curRev, payload: simOut });
+      if (data.waveform) dispatch({ type: 'SET_WAVEFORM', revision: curRev, payload: data.waveform });
+      if (data.waveform_data) dispatch({ type: 'SET_WAVEFORM_DATA', revision: curRev, payload: data.waveform_data });
+      if (data.status === 'success') {
+        const isPassed = data.verification_status === 'passed';
+        updateMessage(eventId, revision, {
+          status: 'complete',
+          warning: !isPassed,
+          verificationStatus: data.verification_status || 'unverified',
+          simOutput: simOut,
+          waveformUrl: data.waveform || '',
+          waveformData: data.waveform_data || null,
+          content: isPassed
+            ? 'Testbench 自检通过（覆盖当前 Testbench 检查项）。'
+            : '仿真运行完成，但没有有效的自检通过标记，功能尚未验证。',
+        });
+      } else {
+        updateMessage(eventId, revision, {
+          status: 'error',
+          verificationStatus: data.verification_status || 'failed',
+          simOutput: simOut,
+          waveformUrl: data.waveform || '',
+          waveformData: data.waveform_data || null,
+          content: '仿真失败: ' + (data.error_detail || ''),
+        });
+      }
+    } catch (e) {
+      if (e?.name === 'AbortError') {
+        updateMessage(eventId, revision, { status: 'cancelled', content: '已暂停仿真运行。' });
+      } else {
+        updateMessage(eventId, revision, { status: 'error', content: '仿真出错: ' + e.message });
+      }
+    }
+    dispatch({ type: 'SET_SIM_RUNNING', payload: false });
+    endRequest();
+  }, [addMessage, beginDesignRequest, dispatch, endRequest, getAuthHeaders, sessionFetch, stateRef, updateMessage]);
+
+  const repairSim = useCallback(async () => {
+    const live = stateRef.current;
+    if ((!live.rtlCode && !live.tbCode) || !beginDesignRequest()) return;
+    const revision = live.irRevision;
+    const latestMsg = live.messages.filter(message => (message.kind === 'tb' || message.kind === 'rtl') && message.revision === revision && message.status === 'complete' && message.rtlLanguage).at(-1);
+    const simPrefs = getWorkspacePrefs();
+    const baseRtlLanguage = latestMsg?.rtlLanguage || live.workspaceUI?.rtlLanguage || 'verilog';
+    const rtlLanguage = simPrefs.simStandard === 'sv2012'
+      ? 'systemverilog'
+      : simPrefs.simStandard === 'v2005'
+        ? 'verilog'
+        : baseRtlLanguage;
+    const latestSimMsg = live.messages.filter(m => m.kind === 'sim' && m.revision === revision).at(-1);
+    const simOutput = latestSimMsg?.simOutput || live.simOutput || '';
+    const verificationStatus = latestSimMsg?.verificationStatus || 'failed';
+
+    dispatch({ type: 'SET_SIM_RUNNING', payload: true });
+    addMessage('user', '请根据仿真报错自动修复代码并重跑验证', { uiAction: 'repair-sim', rtlLanguage });
+    const healId = addMessage('assistant', '正在诊断仿真日志并闭环自愈 RTL / Testbench…', {
+      kind: 'tb',
+      revision,
+      rtlLanguage,
+      status: 'pending',
+    });
+
+    let healedRtl = null;
+    let healedTb = null;
+    try {
+      const backendIR = frontendToBackendIR(stateRef.current);
+      const res = await sessionFetch(`${stateRef.current.apiUrl}/repair-sim`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          api_url: stateRef.current.llmApiUrl,
+          api_key: stateRef.current.llmApiKey,
+          model_name: stateRef.current.llmModelName,
+          api_protocol: stateRef.current.llmApiProtocol,
+          ir: backendIR,
+          rtl_code: live.rtlCode || '',
+          tb_code: live.tbCode || '',
+          rtl_language: rtlLanguage,
+          sim_output: simOutput,
+          verification_status: verificationStatus,
+        }),
+      });
+      const data = await res.json();
+      if (data.status === 'success') {
+        healedRtl = data.rtl_code || live.rtlCode;
+        healedTb = data.tb_code || live.tbCode;
+        if (data.rtl_changed && healedRtl) {
+          dispatch({ type: 'SET_RTL_CODE', revision, payload: healedRtl });
+        }
+        if (healedTb) {
+          dispatch({ type: 'SET_TB_CODE', revision, payload: healedTb });
+        }
+        const targetLabel = data.rtl_changed && data.tb_changed
+          ? 'RTL + Testbench'
+          : data.rtl_changed
+            ? 'RTL'
+            : 'Testbench';
+        updateMessage(healId, revision, {
+          status: 'complete',
+          content: `AI 仿真自愈完成（已更新 ${targetLabel}）：${data.summary || '已修复异常'}`,
+          code: data.rtl_changed && !data.tb_changed ? healedRtl : healedTb,
+          rtlLint: data.rtl_lint || null,
+        });
+      } else {
+        updateMessage(healId, revision, { status: 'error', content: 'AI 仿真自愈失败: ' + (data.error_detail || '未知错误') });
+      }
+    } catch (e) {
+      if (e?.name === 'AbortError') {
+        updateMessage(healId, revision, { status: 'cancelled', content: '已暂停 AI 仿真自愈。' });
+      } else {
+        updateMessage(healId, revision, { status: 'error', content: 'AI 仿真自愈出错: ' + e.message });
+      }
+    } finally {
+      dispatch({ type: 'SET_SIM_RUNNING', payload: false });
+      endRequest();
+    }
+
+    if (healedRtl && healedTb) {
+      await executeSim({ overrideRtl: healedRtl, overrideTb: healedTb, autoTriggered: true });
+    }
+  }, [addMessage, beginDesignRequest, dispatch, endRequest, executeSim, getAuthHeaders, sessionFetch, stateRef, updateMessage]);
+
   const value = {
     state, sessionId, sessions, sessionReady, sessionError, switchSession, updateSessions, purgeSessions, isSessionCurrent, isSessionVisible, sessionFetch,
     designModelConfig, designModelError, designModelLocked: Boolean(state.workspaceUI?.designModel),
@@ -920,69 +1098,8 @@ export function NexusProvider({ children }) {
       dispatch({ type: 'SET_SIM_RUNNING', payload: false });
       endRequest();
     },
-    runSim: async () => {
-      if (!stateRef.current.tbCode || !beginDesignRequest()) return;
-      const live = stateRef.current;
-      const revision = live.irRevision;
-      const latestMsg = live.messages.filter(message => (message.kind === 'tb' || message.kind === 'rtl') && message.revision === revision && message.status === 'complete' && message.rtlLanguage).at(-1);
-      const rtlLanguage = latestMsg?.rtlLanguage || live.workspaceUI?.rtlLanguage || 'verilog';
-      const langLabel = rtlLanguage === 'systemverilog' ? 'SystemVerilog' : 'Verilog-2001';
-      dispatch({ type: 'SET_SIM_RUNNING', payload: true });
-      addMessage('user', `请运行仿真（${langLabel}）`, { uiAction: 'run-sim', rtlLanguage });
-      const eventId = addMessage('assistant', `正在运行仿真（${langLabel}）…`, {
-        kind: 'sim',
-        revision,
-        rtlLanguage,
-        status: 'pending',
-      });
-      dispatch({ type: 'SET_SIM_OUTPUT', revision, payload: '' });
-      dispatch({ type: 'SET_WAVEFORM', revision, payload: '' });
-      dispatch({ type: 'SET_WAVEFORM_DATA', revision, payload: null });
-      try {
-        const backendIR = frontendToBackendIR(stateRef.current);
-        const res = await sessionFetch(`${stateRef.current.apiUrl}/run-simulation`, {
-          method: 'POST', headers: getAuthHeaders(),
-          body: JSON.stringify({ api_url: stateRef.current.llmApiUrl, api_key: stateRef.current.llmApiKey, model_name: stateRef.current.llmModelName, api_protocol: stateRef.current.llmApiProtocol, ir: backendIR, rtl_code: stateRef.current.rtlCode, tb_code: stateRef.current.tbCode, rtl_language: rtlLanguage }),
-        });
-        const data = await res.json();
-        const curRev = stateRef.current.irRevision;
-        const simOut = data.sim_output || data.error_detail || '';
-        dispatch({ type: 'SET_SIM_OUTPUT', revision: curRev, payload: simOut });
-        if (data.waveform) dispatch({ type: 'SET_WAVEFORM', revision: curRev, payload: data.waveform });
-        if (data.waveform_data) dispatch({ type: 'SET_WAVEFORM_DATA', revision: curRev, payload: data.waveform_data });
-        if (data.status === 'success') {
-          const isPassed = data.verification_status === 'passed';
-          updateMessage(eventId, revision, {
-            status: 'complete',
-            warning: !isPassed,
-            verificationStatus: data.verification_status || 'unverified',
-            simOutput: simOut,
-            waveformUrl: data.waveform || '',
-            waveformData: data.waveform_data || null,
-            content: isPassed
-              ? 'Testbench 自检通过（覆盖当前 Testbench 检查项）。'
-              : '仿真运行完成，但没有有效的自检通过标记，功能尚未验证。',
-          });
-        } else {
-          updateMessage(eventId, revision, {
-            status: 'error',
-            verificationStatus: data.verification_status || 'failed',
-            simOutput: simOut,
-            waveformUrl: data.waveform || '',
-            waveformData: data.waveform_data || null,
-            content: '仿真失败: ' + (data.error_detail || ''),
-          });
-        }
-      } catch (e) {
-        if (e?.name === 'AbortError') {
-          updateMessage(eventId, revision, { status: 'cancelled', content: '已暂停仿真运行。' });
-        } else {
-          updateMessage(eventId, revision, { status: 'error', content: '仿真出错: ' + e.message });
-        }
-      }
-      dispatch({ type: 'SET_SIM_RUNNING', payload: false });
-      endRequest();
-    },
+    runSim: () => executeSim(),
+    repairSim,
     runStaticCheck,
     pauseTask: () => {
       if (runtime?.abort) return runtime.abort();
@@ -998,7 +1115,9 @@ export function NexusProvider({ children }) {
     },
     autoFixIR,
     undoFix,
+    undoAllFixes,
     redoFix,
+    getLiveState: () => stateRef.current,
     undoResolve: (id) => dispatch({ type: ActionTypes.UNDO_RESOLVE, payload: id }),
     focusDefect,
     updateMessage,

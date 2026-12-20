@@ -2,7 +2,7 @@ import { safeUuid } from './uuid.js';
 export const PROVIDER_STORAGE_KEY = 'nexus_providers_v1';
 const LEGACY_KEYS = ['llm_api_url', 'llm_api_key', 'llm_model_name', 'llm_api_protocol'];
 export const PROVIDER_PRESETS = [
-  { name: 'DeepSeek', apiUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+  { name: 'DeepSeek', apiUrl: 'https://api.deepseek.com/v1', model: 'deepseek-flash' },
   { name: '小米 MiMo', apiUrl: 'https://api.xiaomimimo.com/v1', model: 'mimo-v2-flash' },
   { name: 'Kimi', apiUrl: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-8k' },
   { name: 'GPT', apiUrl: 'https://api.openai.com/v1', model: 'gpt-4o' },
@@ -34,7 +34,7 @@ export function loadProviders(storage = localStorage) {
   const providers = key && key !== 'demo-key' ? [normalizeProvider({
     name: PROVIDER_PRESETS.find(preset => preset.apiUrl === storage.getItem('llm_api_url'))?.name || '自定义',
     apiUrl: storage.getItem('llm_api_url') || PROVIDER_PRESETS[0].apiUrl, apiKey: key,
-    apiProtocol: storage.getItem('llm_api_protocol'), models: [storage.getItem('llm_model_name') || 'deepseek-chat'],
+    apiProtocol: storage.getItem('llm_api_protocol'), models: [storage.getItem('llm_model_name') || 'deepseek-flash'],
   })] : [];
   return persistProviders({ providers, activeProviderId: providers[0]?.id || null }, storage);
 }

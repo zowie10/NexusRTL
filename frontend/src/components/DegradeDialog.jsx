@@ -104,7 +104,7 @@ export default function DegradeDialog() {
             </div>
             <p className="mt-1.5 text-xs text-nexus-300 leading-relaxed">
               保留已提取的 {ifaceCount} 个接口信号，打开设置切换更强模型
-              （如 deepseek-chat / deepseek-v4-pro）后重新生成。
+              （如 deepseek-flash / deepseek-v4-pro）后重新生成。
             </p>
             <p className="mt-1.5 text-[11px] text-accent-yellow leading-relaxed">
               ⚠️ 注意：需要手动操作一次（切换模型 + 重新输入需求）；
