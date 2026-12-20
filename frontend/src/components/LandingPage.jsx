@@ -2189,6 +2189,21 @@ export default function LandingPage({ onEnterApp, onConfigAPI, onContact, onDocs
                 <text x="22" y="152" fill="#ffffff" fontFamily="JetBrains Mono, monospace" fontSize="9.5" fontWeight="600">IVERILOG · PASS 100%</text>
               </g>
             </svg>
+
+            {/* 白圈 X-Ray 光学透视镜内双语反转文字层（中文滑过变英文，英文滑过变中文；底部留空不遮挡按钮） */}
+            <div className="lp-closing-xray-copy">
+              <div className="lp-closing-xray-inner">
+                <div className="lp-closing-xray-text-mask">
+                  <div className="lp-closing-xray-title">
+                    {lang === 'zh' ? i18n.en.closingTitle : i18n.zh.closingTitle}
+                  </div>
+                  <div className="lp-closing-xray-sub">
+                    {lang === 'zh' ? i18n.en.closingDesc : i18n.zh.closingDesc}
+                  </div>
+                </div>
+                <div className="lp-closing-xray-spacer" />
+              </div>
+            </div>
           </div>
 
           <AccountBurn

@@ -2172,7 +2172,14 @@
 }
 
 .lp-closing-xray-backdrop {
-  display: none;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 132px;
+  z-index: 0;
+  background: linear-gradient(150deg, #111112 0%, #19191b 52%, #0e0e10 100%);
+  pointer-events: none;
 }
 
 .lp-closing-xray-svg {
