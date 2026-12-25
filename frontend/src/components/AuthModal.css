@@ -54,7 +54,7 @@
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .model-config { background-color: var(--config-glass); -webkit-backdrop-filter: blur(22px) saturate(125%); backdrop-filter: blur(22px) saturate(125%); }
 }
-.model-config::backdrop { background: var(--config-dim); animation: model-config-backdrop 360ms cubic-bezier(.22, 1, .36, 1); }
+.model-config::backdrop { background: var(--config-dim); animation: none; }
 .model-config.is-closing { animation: model-config-exit 220ms cubic-bezier(.4, 0, 1, 1) forwards; }
 .model-config.is-closing::backdrop { animation: model-config-backdrop-exit 220ms ease-out forwards; }
 .model-config :is(button, input, select) { transition: background-color 180ms ease-out, border-color 180ms ease-out, color 180ms ease-out; }

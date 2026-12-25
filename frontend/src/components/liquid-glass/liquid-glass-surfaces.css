@@ -597,15 +597,100 @@ html.dark:not([data-ui-surface="glass"]) .workspace-sidebar {
 /* Signature Aceternity group-hover/sidebar:translate-x-1 micro-slide (150ms) — expanded sidebar only */
 .workspace-sidebar:not(.is-collapsed) .ws-sidebar-actions button > span,
 .workspace-sidebar .ws-folder-toggle .ws-folder-name,
-.workspace-sidebar .ws-chat-btn .ws-chat-title,
-.workspace-sidebar:not(.is-collapsed) .ws-sidebar-footer button > span {
+.workspace-sidebar .ws-chat-btn .ws-chat-title {
   transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), color 150ms ease;
 }
 .workspace-sidebar:not(.is-collapsed) .ws-sidebar-actions button:hover > span,
 .workspace-sidebar .ws-folder-toggle:hover .ws-folder-name,
-.workspace-sidebar .ws-chat-btn:hover .ws-chat-title,
-.workspace-sidebar:not(.is-collapsed) .ws-sidebar-footer button:hover > span {
+.workspace-sidebar .ws-chat-btn:hover .ws-chat-title {
   transform: translateX(4px);
+}
+
+/* ── Sidebar Footer Settings Trigger: Tactile Micro-Interaction Across All 3 Surfaces ── */
+.ws-footer-settings-btn {
+  transition:
+    transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 160ms ease,
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    color 160ms ease !important;
+}
+.ws-footer-settings-badge {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: rgba(15, 23, 42, 0.05);
+  color: var(--nexus-400);
+  transition: background-color 180ms ease, color 180ms ease;
+}
+.dark .ws-footer-settings-badge {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--nexus-300);
+}
+.ws-footer-settings-gear {
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.ws-footer-settings-btn:hover .ws-footer-settings-gear {
+  transform: rotate(45deg);
+}
+.ws-footer-settings-btn[aria-expanded='true'] .ws-footer-settings-gear {
+  transform: rotate(90deg);
+}
+.ws-footer-settings-btn:hover .ws-footer-settings-badge,
+.ws-footer-settings-btn[aria-expanded='true'] .ws-footer-settings-badge {
+  background: color-mix(in srgb, var(--accent-blue) 12%, transparent);
+  color: var(--accent-blue);
+}
+.ws-footer-settings-chevron {
+  transition: opacity 160ms ease, transform 180ms ease;
+}
+.ws-footer-settings-btn:hover .ws-footer-settings-chevron,
+.ws-footer-settings-btn[aria-expanded='true'] .ws-footer-settings-chevron {
+  opacity: 0.85;
+}
+
+/* 1) Pure Solid: crisp light-press scale + subtle inset depress */
+html[data-ui-surface="solid"] .ws-footer-settings-btn:active {
+  transform: scale(0.975) !important;
+  background: #e9eff6 !important;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.08) !important;
+}
+html.dark[data-ui-surface="solid"] .ws-footer-settings-btn:active {
+  transform: scale(0.975) !important;
+  background: #232f46 !important;
+}
+html[data-ui-surface="solid"] .ws-footer-settings-btn[aria-expanded='true'] {
+  border-color: color-mix(in srgb, var(--accent-blue) 45%, #cbd5e1) !important;
+  background: #f8fafc !important;
+}
+html.dark[data-ui-surface="solid"] .ws-footer-settings-btn[aria-expanded='true'] {
+  border-color: color-mix(in srgb, var(--accent-blue) 50%, #334155) !important;
+  background: #1e293b !important;
+}
+
+/* 2) Precision Silicon: tactile mechanical keycap press (physical 1px travel) */
+html[data-ui-surface="silicon"] .ws-footer-settings-btn:active {
+  transform: translateY(1px) scale(0.988) !important;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.10) !important;
+}
+html[data-ui-surface="silicon"] .ws-footer-settings-btn:hover .ws-footer-settings-badge,
+html[data-ui-surface="silicon"] .ws-footer-settings-btn[aria-expanded='true'] .ws-footer-settings-badge {
+  background: rgba(15, 118, 110, 0.12);
+  color: #0f766e;
+}
+html.dark[data-ui-surface="silicon"] .ws-footer-settings-btn:hover .ws-footer-settings-badge,
+html.dark[data-ui-surface="silicon"] .ws-footer-settings-btn[aria-expanded='true'] .ws-footer-settings-badge {
+  background: rgba(20, 184, 166, 0.16);
+  color: #2dd4bf;
+}
+
+/* 3) Liquid Glass: snappy optical press without sluggish drag */
+html[data-ui-surface="glass"] .ws-footer-settings-btn:active {
+  transform: scale(0.97) !important;
 }
 
 .workspace-sidebar .ws-chat-row {

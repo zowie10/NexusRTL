@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Home, Settings, X, SlidersHorizontal, Palette, Cpu, Bell, Volume2, FolderOpen, Check, Sun, Moon, Monitor, MoreHorizontal, Trash2, RotateCcw, MessageSquare, Layers, Sparkles, FileCode2, Activity, Keyboard, ShieldCheck, Download } from 'lucide-react';
+import { Home, Settings, X, SlidersHorizontal, Palette, Cpu, Bell, Volume2, FolderOpen, Check, Sun, Moon, Monitor, ChevronsUpDown, Trash2, RotateCcw, MessageSquare, Layers, Sparkles, FileCode2, Activity, Keyboard, ShieldCheck, Download } from 'lucide-react';
 import { SettingsModelsPane } from './AuthModal';
 import GlassSelect from './GlassSelect';
 import { useUiSurface, setUiSurface } from '../lib/uiSurface';
@@ -626,13 +626,14 @@ export function SettingsModal({ initialTab = 'general', modelsOnly = false, lang
                 plain
                 id={`${id}-sim-engine`}
                 label={zh ? '仿真器引擎' : 'Simulator'}
-                value={prefs.preferredSimulator}
+                value={prefs.preferredSimulator === 'questa' ? 'questa' : 'auto'}
                 onChange={val => updateWorkspacePrefs({ preferredSimulator: val })}
                 options={[
-                  { value: 'auto', label: zh ? '自动（优先 iverilog）' : 'Auto (iverilog first)' },
                   {
-                    value: 'iverilog',
-                    label: `Icarus Verilog${simInfo ? (simInfo.iverilog?.available ? (zh ? ' · 已就绪' : ' · Ready') : (zh ? ' · 未安装' : ' · Missing')) : ''}`,
+                    value: 'auto',
+                    label: zh
+                      ? `Icarus Verilog（默认${simInfo ? (simInfo.iverilog?.available ? ' · 已就绪' : ' · 本地自动回退') : ''}）`
+                      : `Icarus Verilog (Default${simInfo ? (simInfo.iverilog?.available ? ' · Ready' : ' · Local fallback') : ''})`,
                   },
                   {
                     value: 'questa',
@@ -773,32 +774,37 @@ export default function WorkspaceSettings({ expanded = false, onHome, lang, onOp
   const zh = lang === 'zh';
 
   return (
-    <GlassDropdownMenu from="bottom">
+    <GlassDropdownMenu from="bottom" tempo="quick">
       <GlassDropdownMenuTrigger
-        className={expanded ? '!w-full !h-10 !justify-between !px-3.5 !rounded-2xl' : '!w-10 !h-10 !p-0 !gap-0 !rounded-full !justify-center'}
+        className={expanded
+          ? 'ws-footer-settings-btn is-expanded !w-full !h-10 !justify-between !px-2 !rounded-xl'
+          : 'ws-footer-settings-btn is-collapsed !w-10 !h-10 !p-0 !gap-0 !rounded-xl !justify-center'}
         style={expanded
-          ? { width: '100%', height: 40, padding: '0 14px', justifyContent: 'space-between' }
-          : { width: 40, height: 40, padding: 0, gap: 0, justifyContent: 'center' }}
+          ? { width: '100%', height: 40, padding: '0 8px', justifyContent: 'space-between', borderRadius: 12 }
+          : { width: 40, height: 40, padding: 0, gap: 0, justifyContent: 'center', borderRadius: 12 }}
         aria-label={zh ? '工作区菜单' : 'Workspace menu'}
         title={expanded ? undefined : (zh ? '设置' : 'Settings')}
       >
         {expanded ? (
           <>
             <span className="inline-flex items-center gap-2.5 min-w-0">
-              <Settings size={15} className="shrink-0 opacity-85" />
-              <span className="truncate text-[13px] font-medium">{zh ? '设置' : 'Settings'}</span>
+              <span className="ws-footer-settings-badge" aria-hidden="true">
+                <Settings size={14.5} className="ws-footer-settings-gear" />
+              </span>
+              <span className="truncate text-[13px] font-medium tracking-[-0.01em]">{zh ? '设置' : 'Settings'}</span>
             </span>
-            <MoreHorizontal size={15} className="ml-auto shrink-0 opacity-45" aria-hidden="true" />
+            <ChevronsUpDown size={14} className="ws-footer-settings-chevron ml-auto shrink-0 opacity-45" aria-hidden="true" />
           </>
         ) : (
-          <Settings size={16} aria-hidden="true" />
+          <Settings size={16} className="ws-footer-settings-gear" aria-hidden="true" />
         )}
       </GlassDropdownMenuTrigger>
       <GlassDropdownMenuContent
         side="top"
         align="start"
-        sideOffset={12}
-        className="min-w-[208px]"
+        sideOffset={10}
+        className={expanded ? 'w-[222px] min-w-[222px] !rounded-2xl' : 'w-[208px] min-w-[208px] !rounded-2xl'}
+        style={expanded ? { width: 222 } : { width: 208 }}
         aria-label={zh ? '工作区菜单' : 'Workspace menu'}
       >
         <GlassDropdownMenuItem onSelect={() => onOpenSettings('general')}>

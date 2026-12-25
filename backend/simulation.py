@@ -169,11 +169,32 @@ def run_simulation_process(rtl_code, tb_code, rtl_language='systemverilog', pref
                           verification_basis='testbench_self_report')
             waveform = root / 'dump.vcd'
             if waveform.is_file():
-                # Never parse a truncated VCD as if it were a complete waveform.
-                if waveform.stat().st_size <= 8 * 1024 * 1024:
+                vcd_size = waveform.stat().st_size
+                if vcd_size <= 8 * 1024 * 1024:
                     result['vcd_content'] = waveform.read_text(encoding='utf-8', errors='replace')
                 else:
-                    result['waveform_notice'] = 'VCD 超过 8 MiB，未生成波形预览。'
+                    # 大 VCD（如 8 位加法器 65536 组穷举）不再直接丢弃，流式保留完整头部与前 2500 个时间戳用于波形预览
+                    sampled_lines = []
+                    seen_enddefs = False
+                    timestamps = 0
+                    max_bytes = 2 * 1024 * 1024
+                    acc_bytes = 0
+                    with waveform.open('r', encoding='utf-8', errors='replace') as fh:
+                        for line in fh:
+                            if not seen_enddefs:
+                                sampled_lines.append(line)
+                                acc_bytes += len(line)
+                                if '$enddefinitions' in line:
+                                    seen_enddefs = True
+                                continue
+                            if line.startswith('#'):
+                                timestamps += 1
+                                if timestamps > 2500 or acc_bytes >= max_bytes:
+                                    break
+                            sampled_lines.append(line)
+                            acc_bytes += len(line)
+                    result['vcd_content'] = ''.join(sampled_lines)
+                    result['waveform_notice'] = f'VCD 原始体积 {vcd_size / (1024 * 1024):.1f} MiB，已自动截取前 {min(timestamps, 2500)} 个关键时序周期用于波形预览。'
             return result
     except subprocess.TimeoutExpired as exc:
         def as_text(value):

@@ -6,14 +6,22 @@ import { useWorkspacePrefs, updateWorkspacePrefs } from '../lib/workspacePrefs.j
 const ROW_COLORS = ['#38bdf8', '#34d399', '#f59e0b', '#a78bfa', '#fb7185', '#22d3ee', '#facc15', '#60a5fa'];
 const ZOOM_STEPS = [1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64];
 
-export function formatBusVal(v, width = 1, radix = 'hex') {
+export function formatBusVal(v, width = 1, radix = 'hex', signed = false) {
   if (v === 'x' || v === 'X') return 'X';
   if (v === 'z' || v === 'Z') return 'Z';
   const n = Number(v);
   if (Number.isFinite(n)) {
     const intVal = Math.trunc(n);
     if (width <= 1) return String(intVal);
-    if (radix === 'dec') return String(intVal);
+    if (radix === 'dec') {
+      if (signed && width > 1 && width <= 32) {
+        const half = Math.pow(2, width - 1);
+        const full = Math.pow(2, width);
+        const normalized = ((intVal % full) + full) % full;
+        return String(normalized >= half ? normalized - full : normalized);
+      }
+      return String(intVal);
+    }
     if (radix === 'bin') {
       const unsigned = intVal < 0 ? (intVal >>> 0) : intVal;
       const bits = unsigned.toString(2);
@@ -38,6 +46,7 @@ export default function LogicAnalyzerWaveform({
   simOutput = '',
   verificationStatus = '',
   moduleName = '',
+  interfaceDefs = [],
   lang = 'zh',
   onRepairSim = null,
   busy = false,
@@ -53,6 +62,20 @@ export default function LogicAnalyzerWaveform({
 
   const signals = waveformData?.signals || [];
   const endTime = Math.max(Number(waveformData?.end_time) || 100, 1);
+
+  const signedByName = useMemo(() => {
+    const map = {};
+    for (const def of interfaceDefs || []) {
+      if (def?.signalName && def.signed === true) {
+        map[String(def.signalName).toLowerCase()] = true;
+      }
+    }
+    return map;
+  }, [interfaceDefs]);
+  const isSigSigned = useCallback(
+    sig => Boolean(sig?.signed || signedByName[String(sig?.name || '').toLowerCase()]),
+    [signedByName],
+  );
 
   // Use authoritative backend verification_status instead of naive /ERROR|FAIL/ regex (which false-positives on "0 errors")
   const verdict = useMemo(() => {
@@ -103,18 +126,19 @@ export default function LogicAnalyzerWaveform({
   }, [signals.length, waveOpen, zoomIn, zoomOut]);
 
   const readoutValues = useMemo(() => {
-    if (hoverTime === null || !signals.length) return {};
+    if (!signals.length) return {};
     const out = {};
+    const sampleT = hoverTime !== null ? hoverTime : 0;
     for (const sig of signals) {
       let val = sig.points?.[0]?.v ?? '-';
       for (const pt of sig.points || []) {
-        if (pt.t <= hoverTime) val = pt.v;
+        if (pt.t <= sampleT) val = pt.v;
         else break;
       }
-      out[sig.name] = formatBusVal(val, sig.width, radix);
+      out[sig.name] = formatBusVal(val, sig.width, radix, isSigSigned(sig));
     }
     return out;
-  }, [hoverTime, signals, radix]);
+  }, [hoverTime, signals, radix, isSigSigned]);
 
   if (!signals.length && !waveformUrl && !simOutput) return null;
 
@@ -123,18 +147,18 @@ export default function LogicAnalyzerWaveform({
   return (
     <div className="rounded-2xl border border-slate-800 bg-[#0b101b] text-slate-200 shadow-lg overflow-hidden my-1 w-full">
       {/* Header matching Landing Page Logic Analyzer aesthetic */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 border-b border-slate-800/90 bg-[#0f1625]">
-        <div className="flex items-center gap-2 min-w-0">
-          <Activity className="w-4 h-4 text-emerald-400 shrink-0" />
-          <span className="font-mono text-xs font-semibold tracking-tight text-slate-100">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 px-3 py-2 border-b border-slate-800/90 bg-[#0f1625]">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <Activity className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+          <span className="font-mono text-[11.5px] font-semibold tracking-tight text-slate-100 whitespace-nowrap">
             Logic Analyzer
           </span>
           {moduleName && (
-            <span className="font-mono text-[11px] text-slate-400 truncate">· {moduleName}</span>
+            <span className="font-mono text-[10.5px] text-slate-400 truncate max-w-[90px]">· {moduleName}</span>
           )}
           {waveformData?.coverage?.total_bits > 0 && (
             <span
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-mono text-[10px] border border-emerald-500/25 bg-emerald-500/10 text-emerald-300 shrink-0"
+              className="inline-flex items-center px-1.5 py-0.5 rounded-full font-mono text-[9.5px] border border-emerald-500/25 bg-emerald-500/10 text-emerald-300 shrink-0 whitespace-nowrap"
               title={copy(
                 `端口比特翻转率 ${waveformData.coverage.toggle_pct}%（${waveformData.coverage.toggled_bits}/${waveformData.coverage.total_bits} bit 已双态翻转 · 共 ${waveformData.coverage.transitions} 次信号跳变）`,
                 `Toggle coverage ${waveformData.coverage.toggle_pct}% (${waveformData.coverage.toggled_bits}/${waveformData.coverage.total_bits} bits toggled · ${waveformData.coverage.transitions} transitions)`,
@@ -144,13 +168,13 @@ export default function LogicAnalyzerWaveform({
             </span>
           )}
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           {verdict !== 'passed' && typeof onRepairSim === 'function' && (
             <button
               type="button"
               disabled={busy}
               onClick={onRepairSim}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/35 transition-colors disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10.5px] font-medium bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/35 transition-colors disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
               title={copy('基于仿真/编译报错日志，由 AI 自动修复 RTL 或 Testbench 并重跑验证', 'Automatically heal RTL/Testbench from simulation log and re-run verification')}
             >
               <Sparkles className="w-3 h-3 text-sky-300" />
@@ -160,7 +184,7 @@ export default function LogicAnalyzerWaveform({
           {signals.length > 0 && (
             <>
               <span
-                className={`font-mono tabular-nums text-[11px] min-w-[92px] text-center px-2 py-0.5 rounded-full border transition-opacity whitespace-nowrap ${
+                className={`font-mono tabular-nums text-[10px] w-[92px] text-center px-1.5 py-0.5 rounded-full border transition-opacity whitespace-nowrap truncate shrink-0 ${
                   hoverTime !== null
                     ? 'text-sky-300 bg-sky-500/10 border-sky-500/25 opacity-100'
                     : 'text-slate-500 bg-slate-900/50 border-slate-800/80 opacity-60'
@@ -260,24 +284,25 @@ export default function LogicAnalyzerWaveform({
           </div>
         ) : (
         <div className="px-3.5 py-3 flex gap-3 min-w-0">
-          {/* Fixed signal names + live cursor readout column */}
-          <div className={`flex flex-col shrink-0 pt-1 transition-[width] duration-150 ${radix === 'bin' && hoverTime !== null ? 'w-44' : 'w-32'}`}>
+          {/* Fixed signal names + live/initial value readout column (GTKWave style: no empty void, zero hover jitter) */}
+          <div className={`flex flex-col shrink-0 pt-1 pr-2.5 border-r border-slate-800/80 ${radix === 'bin' ? 'w-44' : 'w-32'}`}>
             {signals.map((sig, idx) => (
               <div
                 key={sig.name}
                 style={{ height: `${rowH}px` }}
-                className="flex items-center justify-between gap-1 pr-1 font-mono text-[11px] text-slate-300"
+                className="flex items-center justify-between gap-1.5 font-mono text-[11px] text-slate-300"
                 title={sig.width > 1 ? `${sig.name}[${sig.width - 1}:0]` : sig.name}
               >
                 <span className="truncate">
                   {sig.name}
                   {sig.width > 1 && <span className="text-[9.5px] text-slate-500 ml-0.5">[{sig.width - 1}:0]</span>}
                 </span>
-                {hoverTime !== null && (
-                  <span className="text-[10.5px] font-semibold shrink-0" style={{ color: ROW_COLORS[idx % ROW_COLORS.length] }}>
-                    {readoutValues[sig.name]}
-                  </span>
-                )}
+                <span
+                  className={`text-[10.5px] font-semibold tabular-nums shrink-0 transition-opacity duration-150 ${hoverTime !== null ? 'opacity-100' : 'opacity-45'}`}
+                  style={{ color: ROW_COLORS[idx % ROW_COLORS.length] }}
+                >
+                  {readoutValues[sig.name]}
+                </span>
               </div>
             ))}
           </div>
@@ -393,7 +418,7 @@ export default function LogicAnalyzerWaveform({
                       // Multi-bit bus hex diamond block
                       const slant = Math.min(4.5, segW / 3);
                       const d = `M ${x1} ${yMid} L ${x1 + slant} ${yTop} L ${x2 - slant} ${yTop} L ${x2} ${yMid} L ${x2 - slant} ${yBot} L ${x1 + slant} ${yBot} Z`;
-                      const fullLabel = formatBusVal(pt.v, sig.width, radix);
+                      const fullLabel = formatBusVal(pt.v, sig.width, radix, isSigSigned(sig));
                       const innerW = segW - slant * 2 - 4;
                       const charW = 5.9;
                       let displayLabel = '';

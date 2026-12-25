@@ -18,11 +18,13 @@ def server_llm_info() -> dict[str, Any]:
     protocol = (os.getenv('NEXUSRTL_API_PROTOCOL', 'chat_completions') or 'chat_completions').strip()
     if protocol not in ('chat_completions', 'messages', 'responses'):
         protocol = 'chat_completions'
+    raw_name = (os.getenv('NEXUSRTL_PROVIDER_NAME', '试用') or '试用').strip()
     return {
         'configured': configured,
-        'provider_name': (os.getenv('NEXUSRTL_PROVIDER_NAME', '云端默认模型') or '云端默认模型').strip(),
+        'provider_name': raw_name,
         'model_name': (os.getenv('NEXUSRTL_MODEL_NAME', 'deepseek-flash') or 'deepseek-flash').strip(),
         'api_protocol': protocol,
+        'trial_limit_flows': 1,
     }
 
 

@@ -87,6 +87,110 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# ── 产品试用限额中间件（每人限 1 次完整设计流程，仅针对服务端内置试用 Key 生效） ──
+TRIAL_LLM_PATHS = frozenset({
+    "/api/check-intent",
+    "/api/nl-to-ir",
+    "/api/nl-to-ir-split",
+    "/api/nl-to-ir-phase2",
+    "/api/auto-fix",
+    "/api/analyze-fix",
+    "/api/generate-rtl",
+    "/api/generate-direct-rtl",
+    "/api/generate-tb",
+    "/api/repair-sim",
+    "/api/assistant-chat",
+    "/api/generate",
+})
+TRIAL_FLOW_START_PATHS = frozenset({"/api/nl-to-ir", "/api/generate-direct-rtl", "/api/generate"})
+TRIAL_MAX_CALLS_PER_FLOW = 16
+_TRIAL_MEM_STORE: dict[str, dict] = {}
+
+
+def _trial_client_id(request: Request) -> str:
+    xff = (request.headers.get("x-real-ip") or request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    if xff:
+        return xff
+    return request.client.host if request.client else "unknown"
+
+
+def _load_trial_record(client_id: str) -> dict | None:
+    if redis_store.enabled:
+        try:
+            r = redis_store._get_client()
+            raw = r.get(f"nexusrtl:trial:{client_id}") if r else None
+            if raw:
+                return json.loads(raw)
+        except Exception:
+            pass
+    return _TRIAL_MEM_STORE.get(client_id)
+
+
+def _save_trial_record(client_id: str, record: dict) -> None:
+    _TRIAL_MEM_STORE[client_id] = record
+    if redis_store.enabled:
+        try:
+            r = redis_store._get_client()
+            if r:
+                r.set(f"nexusrtl:trial:{client_id}", json.dumps(record, ensure_ascii=False))
+        except Exception:
+            pass
+
+
+@app.middleware("http")
+async def trial_quota_middleware(request: Request, call_next):
+    path = request.url.path
+    if request.method == "POST" and path in TRIAL_LLM_PATHS and os.getenv("NEXUSRTL_API_KEY", "").strip():
+        body_bytes = await request.body()
+        # Restore body for downstream FastAPI route parsing
+        async def _receive():
+            return {"type": "http.request", "body": body_bytes, "more_body": False}
+        request._receive = _receive
+
+        try:
+            payload = json.loads(body_bytes.decode("utf-8")) if body_bytes else {}
+        except Exception:
+            payload = {}
+
+        if isinstance(payload, dict):
+            raw_key = str(payload.get("api_key") or "").strip()
+            uses_trial = (not raw_key) or (raw_key == "__SERVER_DEFAULT__")
+            if uses_trial:
+                client_id = _trial_client_id(request)
+                session_id = (request.headers.get("x-nexus-session-id") or "").strip() or "default-flow"
+                rec = _load_trial_record(client_id)
+                exhausted_msg = "免费试用额度（每人限 1 次完整设计流程）已用完，请在「设置 → 模型与供应商」点击「+ 添加供应商」配置您自己的 API Key 继续使用。"
+
+                if rec is None:
+                    rec = {
+                        "session_id": session_id,
+                        "flow_starts": 1 if path in TRIAL_FLOW_START_PATHS else 0,
+                        "calls": 1,
+                    }
+                    _save_trial_record(client_id, rec)
+                else:
+                    same_session = (rec.get("session_id") == session_id)
+                    starts = int(rec.get("flow_starts") or 0)
+                    calls = int(rec.get("calls") or 0)
+                    # 不同会话且已开过流程，或同会话再次发起新设计，或超过单流程安全调用上限 → 拒绝
+                    if (not same_session and starts >= 1) or (path in TRIAL_FLOW_START_PATHS and starts >= 1) or (calls >= TRIAL_MAX_CALLS_PER_FLOW):
+                        return JSONResponse(
+                            status_code=403,
+                            content={
+                                "status": "error",
+                                "code": "trial_exhausted",
+                                "error_detail": exhausted_msg,
+                                "message": {"role": "assistant", "content": exhausted_msg, "timestamp": time.time()},
+                            },
+                        )
+                    rec["calls"] = calls + 1
+                    if path in TRIAL_FLOW_START_PATHS:
+                        rec["flow_starts"] = starts + 1
+                        rec["session_id"] = session_id
+                    _save_trial_record(client_id, rec)
+
+    return await call_next(request)
+
 # ── JWT 验证 (可选, 通过环境变量 JWT_SECRET 启用) ────────────
 JWT_SECRET = os.getenv("JWT_SECRET", "")
 JWT_ALGORITHM = "HS256"
@@ -2096,7 +2200,8 @@ async def generate_tb(req: GenTBRequest, _auth=DependsOnAuth):
         last_raw = ""
         for attempt in range(2):
             user_prompt = base_user_prompt if attempt == 0 else (
-                base_user_prompt + "\n\n注意：上一次返回为空。请直接输出完整的 ```verilog ... ``` Testbench 代码块，不要省略或留空。"
+                base_user_prompt
+                + "\n\n注意：上一次未提取到有效代码。请保持 Testbench 精炼高效（覆盖复位、典型值与边界/溢出共 16~48 组核心自检即可，不要写冗长注释或大段解释），直接输出完整可运行的 ```verilog ... ``` 代码块。"
             )
             response = await asyncio.to_thread(
                 lambda: client.chat.completions.create(
@@ -2105,8 +2210,8 @@ async def generate_tb(req: GenTBRequest, _auth=DependsOnAuth):
                         {"role": "system", "content": sys_prompt},
                         {"role": "user", "content": user_prompt},
                     ],
-                    temperature=0.1 if attempt == 0 else 0.25,
-                    max_tokens=8192,
+                    temperature=0.1 if attempt == 0 else 0.2,
+                    max_tokens=8192 if attempt == 0 else 12000,
                 )
             )
             msg = response.choices[0].message if response and response.choices else None
@@ -2166,7 +2271,8 @@ async def run_simulation(req: GenTBRequest, _auth=DependsOnAuth):
     if vcd_content:
         try:
             dut_port_names = [s.name for s in (req.ir.interface_def or []) if getattr(s, 'name', None)]
-            waveform_data = _build_structured_waveform(vcd_content, preferred_names=dut_port_names)
+            dut_signed_map = {str(s.name).lower(): bool(getattr(s, 'signed', False)) for s in (req.ir.interface_def or []) if getattr(s, 'name', None)}
+            waveform_data = _build_structured_waveform(vcd_content, preferred_names=dut_port_names, signed_map=dut_signed_map)
             if waveform_data:
                 result['waveform_data'] = waveform_data
         except Exception as exc:
@@ -2382,7 +2488,7 @@ def _parse_vcd_detailed(vcd_text: str):
     return by_name
 
 
-def _build_structured_waveform(vcd_text: str, preferred_names=None, max_signals: int = 10, max_points: int = 800):
+def _build_structured_waveform(vcd_text: str, preferred_names=None, max_signals: int = 10, max_points: int = 800, signed_map=None):
     """构建前端 Logic Analyzer 所需的结构化波形数据（优先展示 DUT 端口，过滤 TB 辅助变量，避免截断后半段时序）"""
     by_name = _parse_vcd_detailed(vcd_text)
     if not by_name:
@@ -2466,13 +2572,30 @@ def _build_structured_waveform(vcd_text: str, preferred_names=None, max_signals:
         'transitions': total_transitions,
     }
 
+    # 统一共享时间轴抽样：所有信号严格在同一组同步时间戳上取值，彻底消除按各自索引抽样导致的跨信号 1 周期错位
+    all_times = sorted({t for s in selected for t, _ in (s.get('points') or [])})
+    if len(all_times) <= max_points:
+        shared_times = None
+    else:
+        step = (len(all_times) - 1) / (max_points - 1)
+        shared_times = [all_times[int(round(i * step))] for i in range(max_points)]
+
     def compress_points(pts):
-        if len(pts) <= max_points:
+        if shared_times is None:
             return [{'t': t, 'v': v} for t, v in pts]
-        # 均匀跨全时间段采样，绝不直接 [:240] 截断后半段波形
-        step = (len(pts) - 1) / (max_points - 1)
-        sampled = [pts[int(round(i * step))] for i in range(max_points)]
-        return [{'t': t, 'v': v} for t, v in sampled]
+        if not pts:
+            return []
+        sampled = []
+        cursor = 0
+        cur_val = pts[0][1]
+        n_pts = len(pts)
+        for t in shared_times:
+            while cursor < n_pts and pts[cursor][0] <= t:
+                cur_val = pts[cursor][1]
+                cursor += 1
+            if not sampled or sampled[-1]['v'] != cur_val:
+                sampled.append({'t': t, 'v': cur_val})
+        return sampled
 
     return {
         'end_time': end_time,
@@ -2481,6 +2604,7 @@ def _build_structured_waveform(vcd_text: str, preferred_names=None, max_signals:
             {
                 'name': s['name'],
                 'width': s['width'],
+                'signed': bool((signed_map or {}).get(str(s['name']).lower(), False)),
                 'points': compress_points(s['points']),
             }
             for s in selected

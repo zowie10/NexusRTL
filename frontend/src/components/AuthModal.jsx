@@ -356,6 +356,13 @@ export function SettingsModelsPane({ embedded = false, onClose, lang }) {
         </div>
 
         {/* Main horizontal two-column form card */}
+        {llmApiUrl === '__SERVER_DEFAULT__' && (
+          <div className="mb-3 rounded-xl border border-blue-500/20 bg-blue-50/70 dark:bg-blue-950/30 px-3.5 py-2.5 text-xs text-blue-700 dark:text-blue-200 leading-relaxed">
+            {isZh
+              ? '产品免费试用通道：每人限体验 1 次完整硬件设计流程（NL → IR → 静态检查 → RTL → 仿真）。试用结束后点击上方「+ 添加供应商」填入您自己的 API Key 即可无限使用。'
+              : 'Free product trial: limited to 1 complete hardware design flow per visitor. Click "+ Add Provider" above to configure your own API Key for unlimited use.'}
+          </div>
+        )}
         <div className="mc-card" onChange={() => setSuccess(false)}>
           <div className="mc-row">
             <label className="mc-row-label" htmlFor={`${id}-name`}>{t.name}</label>
@@ -367,10 +374,14 @@ export function SettingsModelsPane({ embedded = false, onClose, lang }) {
           <div className="mc-row">
             <label className="mc-row-label" htmlFor={`${id}-url`}>{t.endpoint}</label>
             <div className="mc-row-control">
-              <input id={`${id}-url`} type="url" required value={llmApiUrl} placeholder="https://api.example.com/v1" autoComplete="off" spellCheck={false}
-                onChange={e => {
-                  setLlmApiUrl(e.target.value); setKeyDraft(''); setEditingKey(false); setShowKey(false); resetFeedback();
-                }} />
+              {llmApiUrl === '__SERVER_DEFAULT__' ? (
+                <input id={`${id}-url`} type="text" readOnly value={isZh ? '云端试用通道（每人限 1 次完整流程）' : 'Cloud Trial Channel (1 flow / visitor)'} className="opacity-75 cursor-default" />
+              ) : (
+                <input id={`${id}-url`} type="url" required value={llmApiUrl} placeholder="https://api.example.com/v1" autoComplete="off" spellCheck={false}
+                  onChange={e => {
+                    setLlmApiUrl(e.target.value); setKeyDraft(''); setEditingKey(false); setShowKey(false); resetFeedback();
+                  }} />
+              )}
             </div>
           </div>
 

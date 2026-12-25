@@ -31,6 +31,14 @@ async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 3000) {
   }
 }
 
+function normalizeTrialProviderName(name) {
+  const clean = String(name || '').trim();
+  if (!clean || ['DeepSeek default', 'DeepSeek 云端默认', '云端默认模型'].includes(clean)) {
+    return '试用';
+  }
+  return clean;
+}
+
 export async function fetchServerCapabilities(apiUrl) {
   const data = await fetchJsonWithTimeout(`${baseApi(apiUrl)}/health`, { method: 'GET' }, 2500);
   if (!data || typeof data !== 'object') return null;
@@ -40,9 +48,10 @@ export async function fetchServerCapabilities(apiUrl) {
     serverLlm: data.server_llm?.configured
       ? {
           configured: true,
-          providerName: data.server_llm.provider_name || '云端默认模型',
+          providerName: normalizeTrialProviderName(data.server_llm.provider_name),
           modelName: data.server_llm.model_name || 'deepseek-flash',
           apiProtocol: data.server_llm.api_protocol || 'chat_completions',
+          trialLimitFlows: data.server_llm.trial_limit_flows || 1,
         }
       : { configured: false },
   };
@@ -53,7 +62,7 @@ export function buildServerDefaultProvider(serverLlm) {
   const model = serverLlm.modelName || 'deepseek-flash';
   return {
     id: SERVER_DEFAULT_PROVIDER_ID,
-    name: serverLlm.providerName || '云端默认模型',
+    name: normalizeTrialProviderName(serverLlm.providerName),
     apiUrl: SERVER_DEFAULT_SENTINEL,
     apiKey: SERVER_DEFAULT_SENTINEL,
     apiProtocol: serverLlm.apiProtocol || 'chat_completions',

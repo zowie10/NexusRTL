@@ -207,20 +207,34 @@ export function NexusProvider({ children }) {
         if (!mounted) return;
         if (caps) {
           setServerCapabilities(caps);
-          if (caps.serverLlm?.configured && !(store.globalConfig.providers || []).length) {
-            const serverProvider = buildServerDefaultProvider(caps.serverLlm);
-            if (serverProvider) {
-              const payload = {
-                providers: [serverProvider],
-                activeProviderId: serverProvider.id,
-                llmApiUrl: serverProvider.apiUrl,
-                llmApiKey: serverProvider.apiKey,
-                llmModelName: serverProvider.selectedModel,
-                llmApiProtocol: serverProvider.apiProtocol,
-                isAuthenticated: true,
-              };
-              store.setGlobalConfig(payload);
-              rawDispatch({ type: 'SET_PROVIDERS', payload });
+          if (caps.serverLlm?.configured) {
+            const existingProviders = store.globalConfig.providers || [];
+            if (!existingProviders.length) {
+              const serverProvider = buildServerDefaultProvider(caps.serverLlm);
+              if (serverProvider) {
+                const payload = {
+                  providers: [serverProvider],
+                  activeProviderId: serverProvider.id,
+                  llmApiUrl: serverProvider.apiUrl,
+                  llmApiKey: serverProvider.apiKey,
+                  llmModelName: serverProvider.selectedModel,
+                  llmApiProtocol: serverProvider.apiProtocol,
+                  isAuthenticated: true,
+                };
+                store.setGlobalConfig(payload);
+                rawDispatch({ type: 'SET_PROVIDERS', payload });
+              }
+            } else {
+              const renamed = existingProviders.map(p =>
+                p.id === 'server-default' && ['DeepSeek default', 'DeepSeek 云端默认', '云端默认模型'].includes(p.name)
+                  ? { ...p, name: caps.serverLlm.providerName || '试用' }
+                  : p,
+              );
+              if (renamed.some((p, idx) => p !== existingProviders[idx])) {
+                const payload = { ...store.globalConfig, providers: renamed };
+                store.setGlobalConfig(payload);
+                rawDispatch({ type: 'SET_PROVIDERS', payload });
+              }
             }
           }
         }
@@ -279,11 +293,12 @@ export function NexusProvider({ children }) {
   let designModelError = '';
   try { designModelConfig = resolveDesignModelConfig(state); } catch (error) { designModelError = error.message; }
 
-  // ── 辅助：获取认证头 ──
+  // ── 辅助：获取认证头（附带会话 ID 供云端试用额度按单次完整流程计费） ──
   const getAuthHeaders = useCallback(() => {
     const headers = { 'Content-Type': 'application/json' };
+    if (sessionId) headers['X-Nexus-Session-Id'] = sessionId;
     return headers;
-  }, []);
+  }, [sessionId]);
 
   // ===== 鉴权 Actions =====
   const applyProviders = useCallback(config => {
@@ -321,6 +336,27 @@ export function NexusProvider({ children }) {
   const submitNL = useCallback(async (text) => {
     const cleanText = String(text || '').trim();
     if (!cleanText || isIRAlreadyGenerated(stateRef.current)) return;
+
+    // 本地快速识别明显乱码/无意义输入（不消耗模型额度，直接气泡提示重新输入）
+    const hasExplicitHardwareTerm = /(?:verilog|systemverilog|rtl|fpga|asic|fsm|uart|spi|i2c|fifo|ram|rom|alu|pwm|crc|axi|apb|ahb|mux|clk|rst|clock|reset|adder|counter|multiplier|divider|shifter|register|pipeline|arbiter|decoder|encoder|comparator|state\s*machine|状态机|计数器|加法器|减法器|乘法器|除法器|寄存器|移位|分频|串口|定时器|仲裁|译码|编码|比较器|流水线|控制器|接口|位宽|信号|时钟|复位|组合逻辑|时序逻辑|硬件|模块|电路|端口|总线|\d+\s*(?:bit|位|mhz|khz|ghz))/i.test(cleanText);
+    const strippedNoise = cleanText.replace(/[\s\p{P}\p{S}]/gu, '');
+    const uniqueChars = new Set(Array.from(strippedNoise.toLowerCase())).size;
+    const isObviousGibberish = !hasExplicitHardwareTerm && (
+      strippedNoise.length < 4
+      || /^\d+$/.test(strippedNoise)
+      || /^[a-zA-Z]+$/.test(strippedNoise) && uniqueChars <= 3
+      || (strippedNoise.length >= 4 && uniqueChars <= 2)
+      || /(.)\1{3,}/u.test(strippedNoise)
+      || /^(?:你好|您好|在吗|测试|test|hello|hi|哈哈+|呵呵+|哦+|嗯+|啊+|额+|123+|000+)$/i.test(strippedNoise)
+    );
+
+    if (isObviousGibberish) {
+      addMessage('user', cleanText);
+      dispatch({ type: ActionTypes.SET_CHAT_INPUT, payload: '' });
+      addMessage('assistant', '这不是有效的硬件设计需求，请正确输入具体的数字电路、接口或模块规格（例如：“设计一个带异步复位的 8 位计数器，支持使能和清零”或“实现一个 8 位有符号加法器”）。');
+      return;
+    }
+
     const token = beginDesignRequest(true);
     if (!token) return;
     const liveState = stateRef.current;
@@ -355,7 +391,33 @@ export function NexusProvider({ children }) {
       return;
     }
 
-    // 直接提取 IR；硬件工作区已明确意图，避免额外的远程意图检查占用模型并发。
+    // 对不含明确硬件关键词的模糊输入，先做轻量意图校验，非硬件需求则直接气泡提示重输
+    if (!hasExplicitHardwareTerm) {
+      try {
+        const intentRes = await sessionFetch(`${liveState.apiUrl}/check-intent`, {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify({
+            api_url: liveState.llmApiUrl,
+            api_key: liveState.llmApiKey,
+            model_name: liveState.llmModelName,
+            api_protocol: liveState.llmApiProtocol,
+            message: cleanText,
+          }),
+        });
+        const intentData = await intentRes.json().catch(() => ({}));
+        if (!isRequestCurrent() || stateRef.current.irRevision !== revision) { endRequest(token); return; }
+        if (intentData && intentData.is_hardware === false) {
+          addMessage('assistant', '这不是有效的硬件设计需求，请正确输入具体的数字电路、接口或模块规格（例如：“设计一个 8 位加法器”或“实现带异步复位的 UART 发送模块”）。');
+          dispatch({ type: ActionTypes.SET_PROCESSING, payload: false });
+          endRequest(token);
+          return;
+        }
+      } catch {
+        // 意图校验网络异常时不阻断正常流程，继续尝试提取
+      }
+    }
+
     addMessage('system', '已识别硬件需求，准备提取 IR…', { kind: 'progress', operation: 'ir', requestText: cleanText, revision, status: 'complete' });
     if (!isRequestCurrent() || stateRef.current.irRevision !== revision) { endRequest(token); return; }
     const eventId = addMessage('system', '正在提取硬件 IR…', { kind: 'progress', operation: 'ir', requestText: cleanText, revision, status: 'pending' });
@@ -582,45 +644,58 @@ export function NexusProvider({ children }) {
   }, [dispatch]);
 
   // ===== 3. 生成 RTL (SSE 流式) =====
-  const generateRTL = useCallback(async () => {
-    if (state.generateLocked || !beginDesignRequest()) return;
-    const revision = state.irRevision;
-    const rtlLanguage = state.workspaceUI?.rtlLanguage || 'verilog';
-    addMessage('user', `请生成 ${rtlLanguage === 'systemverilog' ? 'SystemVerilog' : 'Verilog'} RTL 代码`, { uiAction: 'generate-rtl', rtlLanguage });
-    const eventId = addMessage('assistant', '正在生成 RTL…', { kind: 'rtl', rtlLanguage, revision, status: 'streaming', code: '', saveId: generationId(), saveDestination: saveDestination.current, saveIR: frontendToBackendIR(state) });
+  const generateRTL = useCallback(async (overrideLanguage = null) => {
+    const live = stateRef.current;
+    if (live.generateLocked || !beginDesignRequest()) return;
+    const revision = live.irRevision;
+    const rtlLanguage = (overrideLanguage === 'verilog' || overrideLanguage === 'systemverilog')
+      ? overrideLanguage
+      : (live.workspaceUI?.rtlLanguage || 'verilog');
+    if (overrideLanguage) {
+      dispatch({ type: 'SET_WORKSPACE_UI', payload: { rtlLanguage } });
+    }
+    const switchingAltLang = Boolean(overrideLanguage && live.rtlCode);
+    addMessage('user', switchingAltLang
+      ? `保留原版并另生成 ${rtlLanguage === 'systemverilog' ? 'SystemVerilog' : 'Verilog'} RTL 代码`
+      : `请生成 ${rtlLanguage === 'systemverilog' ? 'SystemVerilog' : 'Verilog'} RTL 代码`,
+      { uiAction: 'generate-rtl', rtlLanguage });
+    const eventId = addMessage('assistant', `正在生成 ${rtlLanguage === 'systemverilog' ? 'SystemVerilog' : 'Verilog'} RTL…`, { kind: 'rtl', rtlLanguage, revision, status: 'streaming', code: '', saveId: generationId(), saveDestination: saveDestination.current, saveIR: frontendToBackendIR(live) });
 
     // 用户明确选择后才接受剩余警告，保留报告供后续检查。
 
     // 演示模式
-    if (state.isDemoMode) {
+    if (live.isDemoMode) {
       dispatch({ type: ActionTypes.SET_PROCESSING, payload: true });
-      dispatch({ type: ActionTypes.SET_RTL_CODE, revision: state.irRevision, payload: '' });
+      dispatch({ type: ActionTypes.SET_RTL_CODE, revision, payload: '' });
       const demoCode = `module counter_8bit (\n  input  wire       clk,\n  input  wire       rst_n,\n  input  wire       enable,\n  input  wire       pause,\n  output reg  [7:0] count\n);\n\n  always @(posedge clk or negedge rst_n) begin\n    if (!rst_n) count <= 8'h00;\n    else if (enable && !pause) count <= count + 8'h01;\n  end\nendmodule`;
       for (let i = 0; i < demoCode.length; i += 5) {
-        dispatch({ type: ActionTypes.APPEND_RTL_CODE, revision: state.irRevision, payload: demoCode.slice(i, i + 5) });
+        dispatch({ type: ActionTypes.APPEND_RTL_CODE, revision, payload: demoCode.slice(i, i + 5) });
         await new Promise(r => setTimeout(r, 20));
       }
-      dispatch({ type: ActionTypes.SET_HAS_GENERATED_RTL, revision: state.irRevision, payload: true });
-      dispatch({ type: ActionTypes.SET_STAGE, revision: state.irRevision, payload: 4 });
+      dispatch({ type: ActionTypes.SET_HAS_GENERATED_RTL, revision, payload: true });
+      dispatch({ type: ActionTypes.SET_STAGE, revision, payload: 4 });
       dispatch({ type: ActionTypes.SET_PROCESSING, payload: false });
       updateMessage(eventId, revision, { status: 'complete', content: '[演示] RTL 代码已生成', code: demoCode });
       return;
     }
 
     dispatch({ type: ActionTypes.SET_PROCESSING, payload: true });
-    dispatch({ type: ActionTypes.SET_RTL_CODE, revision: state.irRevision, payload: '' }); // 清空旧代码
-    dispatch({ type: ActionTypes.SET_STAGE, revision: state.irRevision, payload: 4 });
+    dispatch({ type: ActionTypes.SET_RTL_CODE, revision, payload: '' }); // 仅重置当前流式缓冲，历史 RTL 消息完整保留
+    if (switchingAltLang && live.tbCode) {
+      dispatch({ type: 'SET_TB_CODE', revision, payload: '' });
+    }
+    dispatch({ type: ActionTypes.SET_STAGE, revision, payload: 4 });
 
     try {
-      const backendIR = frontendToBackendIR(state);
+      const backendIR = frontendToBackendIR(live);
 
-      const res = await sessionFetch(`${state.apiUrl}/generate-rtl`, {
+      const res = await sessionFetch(`${live.apiUrl}/generate-rtl`, {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({
-          api_url: state.llmApiUrl,
-          api_key: state.llmApiKey,
-          model_name: state.llmModelName, api_protocol: state.llmApiProtocol,
+          api_url: live.llmApiUrl,
+          api_key: live.llmApiKey,
+          model_name: live.llmModelName, api_protocol: live.llmApiProtocol,
           ir: backendIR,
           rtl_language: rtlLanguage,
           stream: true,
@@ -1066,25 +1141,38 @@ export function NexusProvider({ children }) {
     setRtlCode,
     generateRTL,
     generateDirectRTL,
-    // 仿真验证
-    generateTB: async () => {
-      if (!state.rtlCode || !beginDesignRequest()) return;
-      const revision = state.irRevision;
-      const latestRtlMsg = state.messages.filter(message => message.kind === 'rtl' && message.revision === revision && message.status === 'complete').at(-1);
-      const rtlLanguage = latestRtlMsg?.rtlLanguage || state.workspaceUI?.rtlLanguage || 'verilog';
-      addMessage('user', '请生成 Testbench', { uiAction: 'generate-tb' });
-      const eventId = addMessage('assistant', '正在生成 Testbench…', { kind: 'tb', rtlLanguage, revision, status: 'pending', saveId: generationId(), saveDestination: runtime.savedDestinations.get(latestRtlMsg?.id) || saveDestination.current, saveIR: latestRtlMsg?.saveIR, saveRTL: state.rtlCode });
+    // 仿真验证（支持指定针对 Verilog 或 SystemVerilog 的 RTL 生成对应 Testbench）
+    generateTB: async (overrideLanguage = null) => {
+      const live = stateRef.current;
+      if (!live.rtlCode || !beginDesignRequest()) return;
+      const revision = live.irRevision;
+      const completedRtls = live.messages.filter(message => message.kind === 'rtl' && message.revision === revision && message.status === 'complete' && message.code);
+      const explicitLang = (overrideLanguage === 'verilog' || overrideLanguage === 'systemverilog') ? overrideLanguage : null;
+      const matchedRtlMsg = explicitLang
+        ? completedRtls.filter(m => (m.rtlLanguage || 'verilog') === explicitLang).at(-1)
+        : completedRtls.at(-1);
+      const rtlLanguage = explicitLang || matchedRtlMsg?.rtlLanguage || live.workspaceUI?.rtlLanguage || 'verilog';
+      const targetRtlCode = matchedRtlMsg?.code || live.rtlCode;
+      if (explicitLang) {
+        dispatch({ type: 'SET_WORKSPACE_UI', payload: { rtlLanguage } });
+        if (matchedRtlMsg?.code && matchedRtlMsg.code !== live.rtlCode) {
+          dispatch({ type: ActionTypes.SET_RTL_CODE, revision, payload: matchedRtlMsg.code });
+        }
+      }
+      const langLabel = rtlLanguage === 'systemverilog' ? 'SystemVerilog' : 'Verilog';
+      addMessage('user', `请生成 ${langLabel} Testbench`, { uiAction: 'generate-tb', rtlLanguage });
+      const eventId = addMessage('assistant', `正在生成 ${langLabel} Testbench…`, { kind: 'tb', rtlLanguage, revision, status: 'pending', saveId: generationId(), saveDestination: runtime.savedDestinations.get(matchedRtlMsg?.id) || saveDestination.current, saveIR: matchedRtlMsg?.saveIR, saveRTL: targetRtlCode });
       dispatch({ type: 'SET_SIM_RUNNING', payload: true });
       try {
-        const backendIR = frontendToBackendIR(state);
-        const res = await sessionFetch(`${state.apiUrl}/generate-tb`, {
+        const backendIR = frontendToBackendIR(live);
+        const res = await sessionFetch(`${live.apiUrl}/generate-tb`, {
           method: 'POST', headers: getAuthHeaders(),
-          body: JSON.stringify({ api_url: state.llmApiUrl, api_key: state.llmApiKey, model_name: state.llmModelName, api_protocol: state.llmApiProtocol, ir: backendIR, rtl_code: state.rtlCode, rtl_language: rtlLanguage }),
+          body: JSON.stringify({ api_url: live.llmApiUrl, api_key: live.llmApiKey, model_name: live.llmModelName, api_protocol: live.llmApiProtocol, ir: backendIR, rtl_code: targetRtlCode, rtl_language: rtlLanguage }),
         });
         const data = await res.json();
         if (data.status === 'success') {
           dispatch({ type: 'SET_TB_CODE', revision, payload: data.tb_code || '' });
-          updateMessage(eventId, revision, { status: data.tb_code ? 'complete' : 'error', content: data.tb_code ? 'Testbench 已生成' : 'Testbench 返回为空，请重试。', code: data.tb_code || '' });
+          updateMessage(eventId, revision, { status: data.tb_code ? 'complete' : 'error', content: data.tb_code ? `${langLabel} Testbench 已生成` : 'Testbench 返回为空，请重试。', code: data.tb_code || '' });
         } else {
           updateMessage(eventId, revision, { status: 'error', content: 'Testbench 生成失败: ' + (data.error_detail || '') });
         }

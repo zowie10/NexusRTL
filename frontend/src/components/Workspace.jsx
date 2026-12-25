@@ -1521,6 +1521,7 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                           simOutput={msg.simOutput}
                           verificationStatus={msg.verificationStatus}
                           moduleName={state.moduleName}
+                          interfaceDefs={state.interfaceDefs}
                           lang={lang}
                           onRepairSim={!historical ? repairSim : null}
                           busy={isProcessing || state.simRunning}
@@ -1531,7 +1532,7 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                           <summary className="ws-code-header">
                             <span className="ws-code-title">
                               <FileCode2 className="w-3.5 h-3.5 text-blue-600 dark:text-sky-400 shrink-0" />
-                              <span>{msg.kind === 'tb' ? 'Testbench' : msg.rtlLanguage === 'systemverilog' ? 'SystemVerilog RTL' : 'Verilog RTL'}</span>
+                              <span>{msg.kind === 'tb' ? (msg.rtlLanguage === 'systemverilog' ? 'SystemVerilog Testbench' : 'Verilog Testbench') : msg.rtlLanguage === 'systemverilog' ? 'SystemVerilog RTL' : 'Verilog RTL'}</span>
                               <span className="ws-code-meta">{t.chars(msg.code.length)}</span>
                               {msg.rtlLint?.passed && (
                                 <span
@@ -1738,10 +1739,44 @@ export default function Workspace({ onConfigAPI, onHome, lang = 'zh', theme = 's
                   {pausedResumeAction && <button type="button" onClick={pausedResumeAction} className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-blue-600 text-white hover:bg-blue-700 shadow-sm transition-colors"><Play size={11} fill="currentColor"/><span>{copy('继续运行', 'Continue')}</span></button>}
                   {hasIR && state.checkStatus === 'failed' && state.checkEventId && <button type="button" onClick={autoFixIR} disabled={isProcessing || state.simRunning} className="text-xs px-2 py-1 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 disabled:opacity-40">{copy('自动修复全部', 'Auto-fix all')}</button>}
                   {currentStage >= 3 && !state.generateLocked && !state.rtlCode && !isProcessing && languagePicker}
+                  {(() => {
+                    if (!state.rtlCode || directRun || state.generateLocked) return null;
+                    const generatedLangs = new Set(
+                      (state.messages || [])
+                        .filter(m => m.kind === 'rtl' && m.revision === state.irRevision && m.status === 'complete' && m.code)
+                        .map(m => m.rtlLanguage || 'verilog'),
+                    );
+                    const hasBoth = generatedLangs.has('verilog') && generatedLangs.has('systemverilog');
+                    const altLang = !generatedLangs.has('systemverilog')
+                      ? 'systemverilog'
+                      : (!generatedLangs.has('verilog') ? 'verilog' : null);
+                    return (
+                      <>
+                        {hasBoth && !state.tbCode && !isProcessing && languagePicker}
+                        {altLang && (
+                          <button
+                            type="button"
+                            onClick={() => generateRTL(altLang)}
+                            disabled={isProcessing || state.simRunning}
+                            className="text-xs px-2.5 py-1 rounded-full border border-slate-200/90 dark:border-zinc-700 bg-white/80 dark:bg-zinc-800/80 text-slate-600 dark:text-slate-200 hover:border-blue-400 hover:text-blue-600 dark:hover:text-sky-300 transition-colors disabled:opacity-40 whitespace-nowrap"
+                            title={copy('保留已生成代码，另外再生成另一标准的 RTL 版本', 'Keep the existing RTL and also generate the other HDL standard')}
+                          >
+                            {altLang === 'systemverilog'
+                              ? copy('另生成 SystemVerilog', 'Also generate SV')
+                              : copy('另生成 Verilog', 'Also generate Verilog')}
+                          </button>
+                        )}
+                      </>
+                    );
+                  })()}
                   {[
                     { label:hasChecked ? t.recheck : t.check, ok: hasIR && state.generateLocked, action: runStaticCheck },
                     { label:t.generateRTL, ok: currentStage >= 3 && !state.generateLocked && !state.rtlCode, action: requestGenerateRTL },
-                    { label:t.generateTB, ok: !directRun && !!state.rtlCode && !state.tbCode, action: generateTB },
+                    {
+                      label: rtlLanguage === 'systemverilog' ? copy('生成 SV TB', 'Generate SV TB') : copy('生成 Verilog TB', 'Generate Verilog TB'),
+                      ok: !directRun && !!state.rtlCode && !state.tbCode,
+                      action: () => generateTB(rtlLanguage),
+                    },
                     { label:t.runSim, ok: !!state.rtlCode && !!state.tbCode, action: runSim },
                   ].filter(p=>p.ok).map(p=>(
                     <button key={p.label} onClick={p.action} disabled={isProcessing || state.simRunning}
