@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# NexusRTL 一键自动化部署脚本（附件 1：deploy.sh 初稿）
+# NexusRTL 一键自动化部署脚本（附件 1：deploy.sh 定稿）
 # 适用系统：Rocky Linux 9.x（脚本内置 /etc/os-release 发行版检测，不混用 apt/dnf）
 # 运行方式：chmod +x deploy.sh && sudo ./deploy.sh
 # 设计原则：set -euo pipefail · 变量集中 · 函数化 · 幂等执行 · 零凭据硬编码
