@@ -105,6 +105,23 @@ export default function AIChatPanel({ open, onClose, onConfigure, contextQuote =
           ],
         }),
       });
+      if (!res.ok) {
+        let detail = '';
+        try {
+          const data = await res.json();
+          detail = data?.message?.content || data?.error_detail || data?.detail || data?.error || '';
+        } catch {
+          detail = '';
+        }
+        const message = detail || (en ? `Request failed (HTTP ${res.status}).` : `请求失败（HTTP ${res.status}）。`);
+        setMessages(prev => {
+          const updated = [...prev];
+          const last = updated.at(-1);
+          if (last) updated[updated.length - 1] = { ...last, content: '❌ ' + message };
+          return updated;
+        });
+        return;
+      }
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let fullContent = '';

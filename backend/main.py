@@ -90,6 +90,7 @@ app.add_middleware(
 # ── 产品试用限额中间件（每人限 1 次完整设计流程，仅针对服务端内置试用 Key 生效） ──
 TRIAL_LLM_PATHS = frozenset({
     "/api/check-intent",
+    "/api/chat",
     "/api/nl-to-ir",
     "/api/nl-to-ir-split",
     "/api/nl-to-ir-phase2",
@@ -102,8 +103,10 @@ TRIAL_LLM_PATHS = frozenset({
     "/api/assistant-chat",
     "/api/generate",
 })
+TRIAL_ASSISTANT_PATHS = frozenset({"/api/chat", "/api/assistant-chat"})
 TRIAL_FLOW_START_PATHS = frozenset({"/api/nl-to-ir", "/api/generate-direct-rtl", "/api/generate"})
 TRIAL_MAX_CALLS_PER_FLOW = 16
+TRIAL_MAX_ASSISTANT_QUESTIONS = 2
 _TRIAL_MEM_STORE: dict[str, dict] = {}
 
 
@@ -154,6 +157,33 @@ async def trial_quota_middleware(request: Request, call_next):
             if uses_trial:
                 client_id = _trial_client_id(request)
                 session_id = (request.headers.get("x-nexus-session-id") or "").strip() or "default-flow"
+                if path in TRIAL_ASSISTANT_PATHS:
+                    rec = _load_trial_record(client_id) or {
+                        "session_id": session_id,
+                        "flow_starts": 0,
+                        "calls": 0,
+                    }
+                    used = int(rec.get("assistant_questions") or 0)
+                    if used >= TRIAL_MAX_ASSISTANT_QUESTIONS:
+                        assistant_limit_msg = (
+                            f"免费试用模式的 AI 助手最多只能提问 {TRIAL_MAX_ASSISTANT_QUESTIONS} 次，"
+                            "试用提问额度已用完。请在「设置 → 模型与供应商」添加您自己的 API 供应商后继续使用。"
+                        )
+                        return JSONResponse(
+                            status_code=403,
+                            content={
+                                "status": "error",
+                                "code": "trial_assistant_exhausted",
+                                "error_detail": assistant_limit_msg,
+                                "message": {"role": "assistant", "content": assistant_limit_msg, "timestamp": time.time()},
+                            },
+                        )
+                    rec["assistant_questions"] = used + 1
+                    rec.setdefault("session_id", session_id)
+                    rec.setdefault("flow_starts", 0)
+                    rec.setdefault("calls", 0)
+                    _save_trial_record(client_id, rec)
+                    return await call_next(request)
                 rec = _load_trial_record(client_id)
                 exhausted_msg = "免费试用额度（每人限 1 次完整设计流程）已用完，请在「设置 → 模型与供应商」点击「+ 添加供应商」配置您自己的 API Key 继续使用。"
 

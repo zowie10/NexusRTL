@@ -5,7 +5,7 @@ import { ActionTypes, nexusReducer, resolveDesignModelConfig } from './nexusRedu
 import { generationId, saveBundle } from '../data/sessionStorage';
 import { createSessionRuntimeStore } from './sessionRuntime.js';
 import { consumeRTLStream } from './rtlStream.js';
-import { loadProviders, persistProviders, upsertProvider, selectProvider, deleteProvider } from '../data/providers.js';
+import { loadProviders, persistProviders, upsertProvider, selectProvider, deleteProvider, mergeTrialProvider } from '../data/providers.js';
 import { getWorkspacePrefs } from '../lib/workspacePrefs.js';
 import {
   fetchServerCapabilities,
@@ -208,33 +208,11 @@ export function NexusProvider({ children }) {
         if (caps) {
           setServerCapabilities(caps);
           if (caps.serverLlm?.configured) {
-            const existingProviders = store.globalConfig.providers || [];
-            if (!existingProviders.length) {
-              const serverProvider = buildServerDefaultProvider(caps.serverLlm);
-              if (serverProvider) {
-                const payload = {
-                  providers: [serverProvider],
-                  activeProviderId: serverProvider.id,
-                  llmApiUrl: serverProvider.apiUrl,
-                  llmApiKey: serverProvider.apiKey,
-                  llmModelName: serverProvider.selectedModel,
-                  llmApiProtocol: serverProvider.apiProtocol,
-                  isAuthenticated: true,
-                };
-                store.setGlobalConfig(payload);
-                rawDispatch({ type: 'SET_PROVIDERS', payload });
-              }
-            } else {
-              const renamed = existingProviders.map(p =>
-                p.id === 'server-default' && ['DeepSeek default', 'DeepSeek 云端默认', '云端默认模型'].includes(p.name)
-                  ? { ...p, name: caps.serverLlm.providerName || '试用' }
-                  : p,
-              );
-              if (renamed.some((p, idx) => p !== existingProviders[idx])) {
-                const payload = { ...store.globalConfig, providers: renamed };
-                store.setGlobalConfig(payload);
-                rawDispatch({ type: 'SET_PROVIDERS', payload });
-              }
+            const serverProvider = buildServerDefaultProvider(caps.serverLlm);
+            if (serverProvider) {
+              const merged = mergeTrialProvider(store.globalConfig, serverProvider);
+              store.setGlobalConfig(merged.state);
+              rawDispatch({ type: 'SET_PROVIDERS', payload: merged.state });
             }
           }
         }
@@ -302,15 +280,16 @@ export function NexusProvider({ children }) {
 
   // ===== 鉴权 Actions =====
   const applyProviders = useCallback(config => {
-    const cleanedProviders = (config.providers || []).filter(p => p.id !== SERVER_DEFAULT_PROVIDER_ID);
-    const cleanedConfig = cleanedProviders.length > 0
-      ? { ...config, providers: cleanedProviders }
-      : config;
-    const payload = persistProviders(cleanedConfig);
-    store.setGlobalConfig(payload);
-    if (!store.activeId) rawDispatch({ type: 'SET_PROVIDERS', payload });
-    return payload;
-  }, [store]);
+    const trialProvider = buildServerDefaultProvider(serverCapabilities?.serverLlm)
+      || (config.providers || []).find(item => item.id === SERVER_DEFAULT_PROVIDER_ID)
+      || null;
+    const merged = mergeTrialProvider(config, trialProvider);
+    // Persist only BYOK providers; keep the server trial provider in memory for the UI.
+    persistProviders(merged.persisted);
+    store.setGlobalConfig(merged.state);
+    if (!store.activeId) rawDispatch({ type: 'SET_PROVIDERS', payload: merged.state });
+    return merged.state;
+  }, [store, serverCapabilities]);
   const saveProvider = useCallback(profile => applyProviders(upsertProvider(store.globalConfig, profile)), [applyProviders, store]);
   const selectProviderModel = useCallback((providerId, model) => applyProviders(selectProvider(store.globalConfig, providerId, model)), [applyProviders, store]);
   const removeProvider = useCallback(providerId => applyProviders(deleteProvider(store.globalConfig, providerId)), [applyProviders, store]);

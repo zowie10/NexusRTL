@@ -5,6 +5,7 @@ import { useNexus } from '../context/NexusContext';
 import ModelPicker from './ModelPicker';
 import GlassSelect from './GlassSelect';
 import { PROVIDER_PRESETS } from '../data/providers';
+import { SERVER_DEFAULT_PROVIDER_ID } from '../data/cloudSessions';
 import './AuthModal.css';
 
 const PRESETS = PROVIDER_PRESETS.map(preset => ({ ...preset, label: preset.name, url: preset.apiUrl }));
@@ -85,6 +86,7 @@ export function SettingsModelsPane({ embedded = false, onClose, lang }) {
   const [keyDraft, setKeyDraft] = useState('');
   const [editingKey, setEditingKey] = useState(false);
   const editingProvider = providers.find(provider => provider.id === editingProviderId);
+  const isTrialProvider = editingProvider?.id === SERVER_DEFAULT_PROVIDER_ID || llmApiUrl === '__SERVER_DEFAULT__';
   const savedKey = llmApiUrl.trim().replace(/\/+$/, '') === editingProvider?.apiUrl ? editingProvider.apiKey : '';
   const useSavedKey = Boolean(savedKey) && !editingKey;
   const apiKey = useSavedKey ? savedKey : keyDraft;
@@ -162,6 +164,7 @@ export function SettingsModelsPane({ embedded = false, onClose, lang }) {
 
   const fetchModels = useCallback(async () => {
     modelRequest.current?.abort();
+    if (isTrialProvider) return;
     if (!/^https?:\/\//i.test(llmApiUrl.trim()) || !apiKey.trim() || apiKey === 'demo-key') return;
     const controller = new AbortController();
     modelRequest.current = controller;
@@ -185,16 +188,17 @@ export function SettingsModelsPane({ embedded = false, onClose, lang }) {
     } finally {
       clearTimeout(timeout);
     }
-  }, [llmApiUrl, apiKey, apiProtocol, modelName, state.apiUrl]);
+  }, [llmApiUrl, apiKey, apiProtocol, modelName, state.apiUrl, isTrialProvider]);
 
   // 自动拉取可用模型（填写有效 URL 与 Key 后 550ms 防抖触发）
   useEffect(() => {
+    if (isTrialProvider) return undefined;
     const trimmedUrl = llmApiUrl.trim();
     const trimmedKey = apiKey.trim();
     if (!/^https?:\/\//i.test(trimmedUrl) || trimmedKey.length < 8 || trimmedKey === 'demo-key') return undefined;
     const timer = setTimeout(() => { fetchModels(); }, 550);
     return () => clearTimeout(timer);
-  }, [llmApiUrl, apiKey, apiProtocol, fetchModels]);
+  }, [llmApiUrl, apiKey, apiProtocol, fetchModels, isTrialProvider]);
 
   // 连接测试实时计时反馈
   useEffect(() => {
@@ -220,6 +224,7 @@ export function SettingsModelsPane({ embedded = false, onClose, lang }) {
   }
 
   function removeConfig() {
+    if (!editingProviderId || isTrialProvider) return;
     if (editingProviderId) removeProvider(editingProviderId);
     selectProvider('new:custom');
     setConfigRemoved(true);
@@ -239,12 +244,14 @@ export function SettingsModelsPane({ embedded = false, onClose, lang }) {
   }
 
   function toggleModel(model) {
+    if (isTrialProvider) return;
     setIncludedModels(current => current.includes(model) ? current.filter(item => item !== model) : [...current, model]);
     setSuccess(false);
   }
 
   function handleSubmit(event) {
     event.preventDefault();
+    if (isTrialProvider) return;
     if (success) return;
     const base = llmApiUrl.trim().replace(/\/+$/, '');
     if (!/^https?:\/\//i.test(base)) { setError(t.invalidUrl); return; }
@@ -271,6 +278,7 @@ export function SettingsModelsPane({ embedded = false, onClose, lang }) {
   }
 
   async function testConnection() {
+    if (isTrialProvider) return;
     const base = llmApiUrl.trim().replace(/\/+$/, '');
     if (!/^https?:\/\//i.test(base)) { setTestError(t.invalidUrl); setTestStatus('error'); return; }
     if (!apiKey.trim() || !modelName.trim()) { setTestError(t.missingFields); setTestStatus('error'); return; }
@@ -367,7 +375,7 @@ export function SettingsModelsPane({ embedded = false, onClose, lang }) {
           <div className="mc-row">
             <label className="mc-row-label" htmlFor={`${id}-name`}>{t.name}</label>
             <div className="mc-row-control">
-              <input id={`${id}-name`} required value={providerName} onChange={e => setProviderName(e.target.value)} autoComplete="off" />
+              <input id={`${id}-name`} required value={providerName} onChange={e => setProviderName(e.target.value)} autoComplete="off" readOnly={isTrialProvider} aria-readonly={isTrialProvider || undefined} />
             </div>
           </div>
 
@@ -388,7 +396,7 @@ export function SettingsModelsPane({ embedded = false, onClose, lang }) {
           <div className="mc-row">
             <span className="mc-row-label" id={`${id}-protocol-label`}>{t.protocol}</span>
             <div className="mc-row-control">
-              <ConfigMenu id={`${id}-protocol`} label={t.protocol} value={apiProtocol}
+              <ConfigMenu id={`${id}-protocol`} label={t.protocol} value={apiProtocol} disabled={isTrialProvider}
                 onChange={value => { setApiProtocol(value); resetFeedback(); }}
                 options={[{ value: 'chat_completions', label: isZh ? '/chat/completions (OpenAI 兼容格式)' : '/chat/completions (OpenAI compatible)' },
                   { value: 'messages', label: isZh ? '/messages (Anthropic 格式)' : '/messages (Anthropic format)' },
@@ -399,7 +407,11 @@ export function SettingsModelsPane({ embedded = false, onClose, lang }) {
           <div className="mc-row">
             {useSavedKey ? <span className="mc-row-label">{t.key}</span> : <label className="mc-row-label" htmlFor={`${id}-key`}>{t.key}</label>}
             <div className="mc-row-control">
-              {useSavedKey ? (
+              {isTrialProvider ? (
+                <div className="mc-key-saved">
+                  <span><ShieldCheck size={15} aria-hidden="true" />{isZh ? '服务端托管，只读' : 'Managed by server (read-only)'}</span>
+                </div>
+              ) : useSavedKey ? (
                 <div className="mc-key-saved">
                   <span><ShieldCheck size={15} aria-hidden="true" />{t.configuredKey}</span>
                   <button type="button" onClick={() => { setEditingKey(true); setSuccess(false); resetFeedback(); }}>{t.replaceKey}</button>
@@ -424,12 +436,18 @@ export function SettingsModelsPane({ embedded = false, onClose, lang }) {
           <div className="mc-row mc-row-test">
             <span className="mc-row-label">{t.testLabel}</span>
             <div className="mc-row-control mc-test-inline">
-              {testStatus === 'success' && <span className="mc-test-status is-success" role="status"><Check size={14} />{t.testPassed}</span>}
-              {testStatus === 'testing' && <span className="mc-test-status" role="status"><span className="mc-pulse-dot" />{t.testing}{testElapsed > 0 ? ` ${testElapsed}s` : ''}</span>}
-              {testStatus === 'error' && <span className="mc-test-status is-error" role="alert">{testError}</span>}
-              <button type="button" className="mc-test-btn" disabled={testing || success} onClick={testConnection}>
-                {testing && <RefreshCw size={13} className="model-config-spin" />}{testing ? `${t.testing}${testElapsed > 0 ? ` ${testElapsed}s` : ''}` : t.test}
-              </button>
+              {isTrialProvider ? (
+                <span className="mc-hint">{isZh ? '试用通道由服务端提供，不可修改或更换 API Key。' : 'Trial channel is provided by the server and cannot be edited.'}</span>
+              ) : (
+                <>
+                  {testStatus === 'success' && <span className="mc-test-status is-success" role="status"><Check size={14} />{t.testPassed}</span>}
+                  {testStatus === 'testing' && <span className="mc-test-status" role="status"><span className="mc-pulse-dot" />{t.testing}{testElapsed > 0 ? ` ${testElapsed}s` : ''}</span>}
+                  {testStatus === 'error' && <span className="mc-test-status is-error" role="alert">{testError}</span>}
+                  <button type="button" className="mc-test-btn" disabled={testing || success} onClick={testConnection}>
+                    {testing && <RefreshCw size={13} className="model-config-spin" />}{testing ? `${t.testing}${testElapsed > 0 ? ` ${testElapsed}s` : ''}` : t.test}
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -440,11 +458,11 @@ export function SettingsModelsPane({ embedded = false, onClose, lang }) {
             <label htmlFor={`${id}-model`}>{t.model}</label>
             <div className="mc-models-head-actions">
               <button type="button" className="mc-mini-btn" onClick={fetchModels}
-                disabled={!apiKey.trim() || !llmApiUrl.trim() || modelStatus === 'loading'}>
+                disabled={isTrialProvider || !apiKey.trim() || !llmApiUrl.trim() || modelStatus === 'loading'}>
                 <RefreshCw size={12} className={modelStatus === 'loading' ? 'model-config-spin' : ''} />
                 <span>{t.refresh}</span>
               </button>
-              {modelName.trim() && !includedModels.includes(modelName.trim()) && (
+              {!isTrialProvider && modelName.trim() && !includedModels.includes(modelName.trim()) && (
                 <button type="button" className="mc-mini-btn is-primary" onClick={() => toggleModel(modelName.trim())}>
                   <Plus size={12} /><span>{isZh ? '添加模型' : 'Add model'}</span>
                 </button>
@@ -453,7 +471,7 @@ export function SettingsModelsPane({ embedded = false, onClose, lang }) {
           </div>
 
           <div className="mc-card mc-models-card">
-            <ModelPicker key={llmApiUrl} id={`${id}-model`} value={modelName} models={[...new Set([...includedModels, ...models])]} copy={t}
+            <ModelPicker key={llmApiUrl} id={`${id}-model`} value={modelName} models={[...new Set([...includedModels, ...models])]} copy={t} disabled={isTrialProvider}
               placeholder={t.modelPlaceholder} describedBy={`${id}-model-hint`}
               onChange={value => {
                 setModelName(value); setError(''); setSuccess(false);
@@ -470,10 +488,10 @@ export function SettingsModelsPane({ embedded = false, onClose, lang }) {
                       {modelName === model && <Check size={12} />}
                       <span>{model}</span>
                     </button>
-                    <button type="button" className="mc-model-chip-del" aria-label={`${isZh ? '移除模型' : 'Remove model'} ${model}`}
+                    {!isTrialProvider && <button type="button" className="mc-model-chip-del" aria-label={`${isZh ? '移除模型' : 'Remove model'} ${model}`}
                       onClick={() => { toggleModel(model); if (modelName === model) setModelName(includedModels.find(item => item !== model) || ''); }}>
                       <X size={12} />
-                    </button>
+                    </button>}
                   </div>
                 ))}
               </div>
@@ -505,19 +523,19 @@ export function SettingsModelsPane({ embedded = false, onClose, lang }) {
 
         {/* Floating sticky bottom action bar */}
         <footer className="mc-sticky-footer">
-          {editingProviderId ? (
+          {editingProviderId && !isTrialProvider ? (
             <button type="button" className="mc-delete-btn" onClick={() => removeConfig()}>
               <Trash2 size={14} /><span>{isZh ? '删除供应商' : 'Delete provider'}</span>
             </button>
           ) : (
-            <p className="mc-privacy-note"><ShieldCheck size={14} aria-hidden="true" /><span>{t.storage}</span></p>
+            <p className="mc-privacy-note"><ShieldCheck size={14} aria-hidden="true" /><span>{isTrialProvider ? (isZh ? '试用通道配置由服务端托管，只读' : 'Trial channel is managed by the server (read-only)') : t.storage}</span></p>
           )}
           <div className="mc-footer-actions">
             {(!embedded || onClose) && <button type="button" className="mc-cancel-btn" onClick={handleClose}>{success ? t.done : t.cancel}</button>}
-            <button type="submit" className="mc-save-btn" disabled={success}>
+            {!isTrialProvider && <button type="submit" className="mc-save-btn" disabled={success}>
               {success && <Check size={14} />}
               <span>{success ? t.saved : t.save}</span>
-            </button>
+            </button>}
           </div>
         </footer>
       </form>

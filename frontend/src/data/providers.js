@@ -51,3 +51,31 @@ export function deleteProvider(config, id) {
   const providers = config.providers.filter(item => item.id !== id);
   return providerConfig({ providers, activeProviderId: config.activeProviderId === id ? providers[0]?.id || null : config.activeProviderId });
 }
+
+/**
+ * Merge the server-managed trial provider into the in-memory provider list.
+ * Only user-owned (BYOK) providers are returned in `persisted` for localStorage,
+ * so the trial sentinel credentials are never written to browser storage.
+ */
+export function mergeTrialProvider(config, trialProvider) {
+  const trialId = trialProvider?.id || 'server-default';
+  const userProviders = (config.providers || []).filter(item => item.id !== trialId);
+  if (!trialProvider) {
+    const activeProviderId = userProviders.some(item => item.id === config.activeProviderId)
+      ? config.activeProviderId
+      : userProviders[0]?.id || null;
+    const state = providerConfig({ providers: userProviders, activeProviderId });
+    return { state, persisted: state, userProviders };
+  }
+  const providers = [trialProvider, ...userProviders];
+  let activeProviderId = config.activeProviderId;
+  if (!providers.some(item => item.id === activeProviderId)) {
+    activeProviderId = userProviders[0]?.id || trialProvider.id;
+  }
+  const state = providerConfig({ providers, activeProviderId });
+  const persistedActive = userProviders.some(item => item.id === activeProviderId)
+    ? activeProviderId
+    : userProviders[0]?.id || null;
+  const persisted = providerConfig({ providers: userProviders, activeProviderId: persistedActive });
+  return { state, persisted, userProviders };
+}

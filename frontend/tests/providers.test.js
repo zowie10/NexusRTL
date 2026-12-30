@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadProviders, persistProviders, upsertProvider, selectProvider, deleteProvider, PROVIDER_STORAGE_KEY } from '../src/data/providers.js';
+import { loadProviders, persistProviders, upsertProvider, selectProvider, deleteProvider, mergeTrialProvider, PROVIDER_STORAGE_KEY } from '../src/data/providers.js';
 import { designSnapshot } from '../src/data/designSessions.js';
 const storage = () => { const data = new Map(); return { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value), removeItem: key => data.delete(key) }; };
 const profile = { name: 'Synthetic', apiUrl: 'https://example.test/v1/', apiKey: 'synthetic-key', models: ['one', 'two'], selectedModel: 'two', apiProtocol: 'messages' };
@@ -35,4 +35,24 @@ test('snapshots exclude provider credentials at all nested levels', () => {
   const snapshot = designSnapshot({ providers: [profile], activeProviderId: 'p', messages: [{ content: 'safe', providers: [profile], providerProfiles: [profile], activeProviderId: 'p', apiKey: 'synthetic-key' }] });
   assert.equal(JSON.stringify(snapshot).includes('synthetic-key'), false);
   assert.deepEqual(snapshot.messages, [{ content: 'safe' }]);
+});
+test('mergeTrialProvider keeps the server trial provider alongside BYOK and never persists trial sentinels', () => {
+  const store = storage();
+  let config = loadProviders(store);
+  config = upsertProvider(config, profile);
+  const trial = {
+    id: 'server-default', name: '试用', apiUrl: '__SERVER_DEFAULT__', apiKey: '__SERVER_DEFAULT__',
+    apiProtocol: 'chat_completions', models: ['deepseek-flash'], selectedModel: 'deepseek-flash', isServerDefault: true,
+  };
+  const merged = mergeTrialProvider(config, trial);
+  assert.deepEqual(merged.state.providers.map(p => p.id), ['server-default', config.activeProviderId]);
+  assert.equal(merged.state.activeProviderId, config.activeProviderId);
+  persistProviders(merged.persisted, store);
+  const raw = store.getItem(PROVIDER_STORAGE_KEY);
+  assert.equal(raw.includes('server-default'), false);
+  assert.equal(raw.includes('__SERVER_DEFAULT__'), false);
+  const selectedTrial = mergeTrialProvider(selectProvider(merged.state, 'server-default', 'deepseek-flash'), trial);
+  assert.equal(selectedTrial.state.activeProviderId, 'server-default');
+  assert.equal(selectedTrial.state.llmApiKey, '__SERVER_DEFAULT__');
+  assert.equal(selectedTrial.persisted.providers.some(p => p.id === 'server-default'), false);
 });
