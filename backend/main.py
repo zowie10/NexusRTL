@@ -115,9 +115,9 @@ def _trial_client_id(request: Request) -> str:
 
 
 def _load_trial_record(client_id: str) -> dict | None:
-    if redis_store.enabled:
+    if default_redis_store.enabled:
         try:
-            r = redis_store._get_client()
+            r = default_redis_store._get_client()
             raw = r.get(f"nexusrtl:trial:{client_id}") if r else None
             if raw:
                 return json.loads(raw)
@@ -128,9 +128,9 @@ def _load_trial_record(client_id: str) -> dict | None:
 
 def _save_trial_record(client_id: str, record: dict) -> None:
     _TRIAL_MEM_STORE[client_id] = record
-    if redis_store.enabled:
+    if default_redis_store.enabled:
         try:
-            r = redis_store._get_client()
+            r = default_redis_store._get_client()
             if r:
                 r.set(f"nexusrtl:trial:{client_id}", json.dumps(record, ensure_ascii=False))
         except Exception:
