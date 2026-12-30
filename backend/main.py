@@ -142,10 +142,6 @@ async def trial_quota_middleware(request: Request, call_next):
     path = request.url.path
     if request.method == "POST" and path in TRIAL_LLM_PATHS and os.getenv("NEXUSRTL_API_KEY", "").strip():
         body_bytes = await request.body()
-        # Restore body for downstream FastAPI route parsing
-        async def _receive():
-            return {"type": "http.request", "body": body_bytes, "more_body": False}
-        request._receive = _receive
 
         try:
             payload = json.loads(body_bytes.decode("utf-8")) if body_bytes else {}
